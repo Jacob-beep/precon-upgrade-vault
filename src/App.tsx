@@ -29,6 +29,11 @@ import {
   Upload,
   FilePlus2,
   CheckCircle2,
+  UserCheck,
+  LogOut,
+  Cloud,
+  LayoutGrid,
+  List,
 } from 'lucide-react';
 import {
   CardValuationBreakdown,
@@ -50,6 +55,18 @@ import {
   DetectedTwoCardCombo,
   detectTwoCardCombos,
 } from './services/comboDetector';
+import {
+  clearSession,
+  deleteCloudDeck,
+  fetchCloudDecks,
+  getEnvOrSavedCloudConfig,
+  getSavedSession,
+  loginOrRegisterPlayer,
+  saveCloudConfig,
+  SUPABASE_SETUP_SQL,
+  upsertCloudDeck,
+  UserSession,
+} from './services/cloudSyncService';
 
 interface PreconDefinition {
   id: string;
@@ -111,14 +128,46 @@ const STORAGE_KEY = 'precon_upgrade_vault_state_v2';
 const SAVED_BUILDS_KEY = 'precon_upgrade_vault_saved_builds_v1';
 
 export default function App() {
-  const [activeTab, setActiveTab] = useState<'shop' | 'precon' | 'saved' | 'diff' | 'engine'>('shop');
+  const [activeTab, setActiveTab] = useState<
+    'shop' | 'precon' | 'full100' | 'saved' | 'diff' | 'engine'
+  >('shop');
 
-  // Saved Decks Library state
+  // Saved Decks Library & Player Account state
   const [savedBuilds, setSavedBuilds] = useState<SavedDeckBuild[]>([]);
+  const [leagueBuilds, setLeagueBuilds] = useState<SavedDeckBuild[]>([]);
   const [activeBuildId, setActiveBuildId] = useState<string | null>(null);
   const [saveModalName, setSaveModalName] = useState<string>('');
   const [savePlayerName, setSavePlayerName] = useState<string>('');
   const [saveFeedback, setSaveFeedback] = useState<string | null>(null);
+
+  // Player Login (Username + PIN) & Optional Cloud Sync
+  const [userSession, setUserSession] = useState<UserSession | null>(() =>
+    getSavedSession()
+  );
+  const [showLoginModal, setShowLoginModal] = useState(false);
+  const [loginUsernameInput, setLoginUsernameInput] = useState('');
+  const [loginPinInput, setLoginPinInput] = useState('');
+  const [loginError, setLoginError] = useState<string | null>(null);
+  const [isLoggingIn, setIsLoggingIn] = useState(false);
+  const [showCloudSetup, setShowCloudSetup] = useState(false);
+  const [cloudUrlInput, setCloudUrlInput] = useState(
+    () => getEnvOrSavedCloudConfig()?.supabaseUrl || ''
+  );
+  const [cloudKeyInput, setCloudKeyInput] = useState(
+    () => getEnvOrSavedCloudConfig()?.supabaseAnonKey || ''
+  );
+
+  // Finished 100-Card Deck View state
+  const [fullDeckViewMode, setFullDeckViewMode] = useState<'categories' | 'gallery'>(
+    'categories'
+  );
+  const [fullDeckFilter, setFullDeckFilter] = useState<'all' | 'upgrades' | 'precon'>(
+    'all'
+  );
+  const [fullDeckLoadProgress, setFullDeckLoadProgress] = useState<{
+    loaded: number;
+    total: number;
+  } | null>(null);
 
   const [precons, setPrecons] = useState<PreconDefinition[]>([]);
   const [preconSearch, setPreconSearch] = useState('');
@@ -165,23 +214,47 @@ export default function App() {
 
   const [copiedType, setCopiedType] = useState<'list' | 'share' | 'full100' | null>(null);
 
-  // Load Saved Builds library from localStorage
+  // Load Saved Builds library from localStorage (scoped per logged-in player if logged in) + Cloud Sync
+  const activeBuildsStorageKey = userSession
+    ? `${SAVED_BUILDS_KEY}_${userSession.username.toLowerCase()}`
+    : SAVED_BUILDS_KEY;
+
   useEffect(() => {
     try {
-      const rawBuilds = localStorage.getItem(SAVED_BUILDS_KEY);
+      const rawBuilds = localStorage.getItem(activeBuildsStorageKey);
       if (rawBuilds) {
         const parsed = JSON.parse(rawBuilds);
         if (Array.isArray(parsed)) setSavedBuilds(parsed);
+      } else {
+        setSavedBuilds([]);
       }
     } catch {
-      // ignore
+      setSavedBuilds([]);
     }
-  }, []);
+
+    if (userSession) {
+      setSavePlayerName(userSession.username);
+      fetchCloudDecks(userSession).then((cloudRes) => {
+        if (cloudRes) {
+          setLeagueBuilds(cloudRes.leagueDecks);
+          if (cloudRes.myDecks.length > 0) {
+            setSavedBuilds(cloudRes.myDecks);
+            localStorage.setItem(
+              activeBuildsStorageKey,
+              JSON.stringify(cloudRes.myDecks)
+            );
+          }
+        }
+      });
+    } else {
+      setLeagueBuilds([]);
+    }
+  }, [activeBuildsStorageKey, userSession]);
 
   function persistBuilds(nextBuilds: SavedDeckBuild[]) {
     setSavedBuilds(nextBuilds);
     try {
-      localStorage.setItem(SAVED_BUILDS_KEY, JSON.stringify(nextBuilds));
+      localStorage.setItem(activeBuildsStorageKey, JSON.stringify(nextBuilds));
     } catch {
       // ignore
     }
@@ -806,6 +879,17 @@ export default function App() {
     persistBuilds(next);
     setActiveBuildId(id);
     setSaveModalName(finalName);
+
+    // Also sync to Cloud if logged in & cloud is configured!
+    if (userSession) {
+      upsertCloudDeck(userSession, record, true).then((ok) => {
+        if (ok) {
+          setSaveFeedback(`☁️ Gemt i skyen: "${finalName}"!`);
+          setTimeout(() => setSaveFeedback(null), 2600);
+        }
+      });
+    }
+
     setSaveFeedback(
       existingIdx > -1 ? `✅ Opdaterede "${finalName}"!` : `💾 Gemte nyt deck "${finalName}"!`
     );
@@ -844,10 +928,182 @@ export default function App() {
   function handleDeleteSavedBuild(id: string) {
     const next = savedBuilds.filter((b) => b.id !== id);
     persistBuilds(next);
+    if (userSession) {
+      deleteCloudDeck(userSession, id);
+    }
     if (activeBuildId === id) {
       setActiveBuildId(null);
     }
   }
+
+  async function handlePlayerLoginSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    setLoginError(null);
+    setIsLoggingIn(true);
+    try {
+      const { session, isNewUser, cloudActive } = await loginOrRegisterPlayer(
+        loginUsernameInput,
+        loginPinInput
+      );
+      setUserSession(session);
+      setSavePlayerName(session.username);
+      setShowLoginModal(false);
+      setLoginPinInput('');
+      setSaveFeedback(
+        isNewUser
+          ? `🎉 Profil "${session.username}" oprettet${cloudActive ? ' i skyen' : ''}!`
+          : `👋 Velkommen tilbage, ${session.username}!`
+      );
+      setTimeout(() => setSaveFeedback(null), 3000);
+    } catch (err: any) {
+      setLoginError(err.message || 'Kunne ikke logge ind');
+    } finally {
+      setIsLoggingIn(false);
+    }
+  }
+
+  function handleLogout() {
+    clearSession();
+    setUserSession(null);
+  }
+
+  // Automatically resolve card metadata (types, CMC, images) when opening the Finished 100-Card Deck tab!
+  useEffect(() => {
+    if (activeTab !== 'full100' || basePreconEntries.length === 0) return;
+    const missingNames = basePreconEntries
+      .map((e) => e.name)
+      .filter(
+        (name) =>
+          !resolvedPreconCards.has(name.toLowerCase()) && !getCachedCard(name)
+      );
+
+    if (missingNames.length === 0) return;
+
+    let cancelled = false;
+    resolveCardsByNames(missingNames, (loaded, total) => {
+      if (!cancelled) setFullDeckLoadProgress({ loaded, total });
+    }).then((map) => {
+      if (!cancelled) {
+        setResolvedPreconCards((prev) => {
+          const merged = new Map(prev);
+          map.forEach((v, k) => merged.set(k, v));
+          return merged;
+        });
+        setFullDeckLoadProgress(null);
+      }
+    });
+
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeTab, basePreconEntries]);
+
+  // Assembled Finished 100-Card Deck (Base Precon MINUS Cuts PLUS Added Upgrades!)
+  const assembledFullDeck = useMemo(() => {
+    interface AssembledEntry {
+      name: string;
+      count: number;
+      isCommander: boolean;
+      isUpgrade: boolean;
+      pointsCost: number;
+      card?: EngineCardInput;
+      category: string;
+    }
+
+    function categorize(typeLine: string, isCmd: boolean): string {
+      if (isCmd) return '👑 Commander';
+      const tl = (typeLine || '').split(' // ')[0].toLowerCase();
+      if (tl.includes('land')) return '🗺️ Lands';
+      if (tl.includes('creature')) return '🐉 Creatures';
+      if (tl.includes('planeswalker')) return '✨ Planeswalkers';
+      if (tl.includes('instant')) return '⚡ Instants';
+      if (tl.includes('sorcery')) return '🔥 Sorceries';
+      if (tl.includes('artifact')) return '⚙️ Artifacts';
+      if (tl.includes('enchantment')) return '🔮 Enchantments';
+      if (tl.includes('battle')) return '⚔️ Battles';
+      return '📜 Andre Kort';
+    }
+
+    const map = new Map<string, AssembledEntry>();
+
+    // 1. Add surviving Precon cards (cuts are completely removed!)
+    for (const entry of basePreconEntries) {
+      const cutQty = cuts[entry.name] || 0;
+      const surviving = entry.count - cutQty;
+      if (surviving <= 0) continue; // Removed cards are GONE!
+
+      const card =
+        resolvedPreconCards.get(entry.name.toLowerCase()) ||
+        getCachedCard(entry.name);
+      const key = entry.name.toLowerCase();
+      map.set(key, {
+        name: entry.name,
+        count: surviving,
+        isCommander: Boolean(entry.isCommander),
+        isUpgrade: false,
+        pointsCost: 0,
+        card,
+        category: categorize(card?.type_line || '', Boolean(entry.isCommander)),
+      });
+    }
+
+    // 2. Add newly purchased Upgrade cards!
+    for (const item of evaluatedCart) {
+      const key = item.card.name.toLowerCase();
+      const existing = map.get(key);
+      if (existing) {
+        existing.count += item.count;
+        existing.isUpgrade = true;
+        existing.pointsCost += item.linePoints;
+        existing.card = item.card;
+      } else {
+        map.set(key, {
+          name: item.card.name,
+          count: item.count,
+          isCommander: false,
+          isUpgrade: true,
+          pointsCost: item.linePoints,
+          card: item.card,
+          category: categorize(item.card.type_line, false),
+        });
+      }
+    }
+
+    const allCards = Array.from(map.values()).sort((a, b) => {
+      if (a.isCommander !== b.isCommander) return a.isCommander ? -1 : 1;
+      return a.name.localeCompare(b.name);
+    });
+
+    const totalCount = allCards.reduce((acc, c) => acc + c.count, 0);
+
+    const CATEGORY_ORDER = [
+      '👑 Commander',
+      '🐉 Creatures',
+      '✨ Planeswalkers',
+      '⚡ Instants',
+      '🔥 Sorceries',
+      '⚙️ Artifacts',
+      '🔮 Enchantments',
+      '⚔️ Battles',
+      '📜 Andre Kort',
+      '🗺️ Lands',
+    ];
+
+    const filteredCards = allCards.filter((c) => {
+      if (fullDeckFilter === 'upgrades') return c.isUpgrade;
+      if (fullDeckFilter === 'precon') return !c.isUpgrade;
+      return true;
+    });
+
+    const groups = CATEGORY_ORDER.map((cat) => {
+      const items = filteredCards.filter((c) => c.category === cat);
+      const count = items.reduce((acc, c) => acc + c.count, 0);
+      return { category: cat, items, count };
+    }).filter((g) => g.items.length > 0);
+
+    return { allCards, filteredCards, groups, totalCount };
+  }, [basePreconEntries, cuts, evaluatedCart, resolvedPreconCards, fullDeckFilter]);
 
   function handleExportBuildsJson() {
     const blob = new Blob([JSON.stringify(savedBuilds, null, 2)], {
@@ -996,8 +1252,8 @@ export default function App() {
               </div>
             </div>
 
-            {/* Quick Budget Selector */}
-            <div className="flex items-center gap-2">
+            {/* Quick Budget Selector + Player Login */}
+            <div className="flex flex-wrap items-center gap-2">
               <label className="text-xs font-semibold text-slate-400">Budget:</label>
               <input
                 type="number"
@@ -1025,6 +1281,33 @@ export default function App() {
                   </>
                 )}
               </button>
+
+              {userSession ? (
+                <div className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-1.5 text-xs font-bold text-emerald-300">
+                  <UserCheck className="h-3.5 w-3.5" />
+                  <span>{userSession.username}</span>
+                  {getEnvOrSavedCloudConfig() && (
+                    <span title="Cloud-Sync aktiv">
+                      <Cloud className="h-3.5 w-3.5 text-cyan-300" />
+                    </span>
+                  )}
+                  <button
+                    onClick={handleLogout}
+                    title="Log ud"
+                    className="ml-1 text-slate-400 hover:text-rose-300"
+                  >
+                    <LogOut className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              ) : (
+                <button
+                  onClick={() => setShowLoginModal(true)}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-500/40 bg-cyan-500/15 px-3 py-1.5 text-xs font-bold text-cyan-200 transition hover:bg-cyan-500/25"
+                >
+                  <UserCheck className="h-3.5 w-3.5" />
+                  Log ind
+                </button>
+              )}
             </div>
           </div>
 
@@ -1042,6 +1325,15 @@ export default function App() {
                 label: '📦 1. Vælg Start-Precon (0 pt)',
                 icon: Layers,
                 badge: basePreconEntries.length > 0 ? 'Aktiv' : undefined,
+              },
+              {
+                id: 'full100',
+                label: '🃏 Mit Færdige Deck (100 kort)',
+                icon: LayoutGrid,
+                badge:
+                  assembledFullDeck.totalCount > 0
+                    ? `${assembledFullDeck.totalCount}`
+                    : undefined,
               },
               {
                 id: 'saved',
@@ -1375,6 +1667,239 @@ export default function App() {
             </div>
           )}
 
+          {/* TAB: FINISHED 100-CARD DECK VIEW (PRECON MINUS CUTS + UPGRADES) */}
+          {activeTab === 'full100' && (
+            <div className="space-y-5">
+              <div className="rounded-2xl border border-slate-800 bg-slate-900/80 p-5 shadow-xl">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h2 className="text-lg font-extrabold text-white">
+                        🃏 Dit Færdige Opgraderede Deck
+                      </h2>
+                      <span
+                        className={`rounded-full px-2.5 py-0.5 font-mono text-xs font-black ${
+                          assembledFullDeck.totalCount === 100
+                            ? 'border border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
+                            : 'border border-amber-500/40 bg-amber-500/15 text-amber-300'
+                        }`}
+                      >
+                        {assembledFullDeck.totalCount} / 100 kort
+                      </span>
+                    </div>
+                    <p className="mt-1 text-xs text-slate-400">
+                      Her er det færdige deck: Alle kort du har skåret fra (<strong>{totalCardsCut} cuts</strong>) er helt fjernet, og dine tilføjede opgraderinger (<strong>✨ {totalCardsAdded} nye kort</strong>) er flettet ind!
+                    </p>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      onClick={handleCopyFull100Decklist}
+                      disabled={assembledFullDeck.totalCount === 0}
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-amber-500 px-3.5 py-2 text-xs font-extrabold text-slate-950 shadow-md shadow-amber-500/20 hover:brightness-110 disabled:opacity-40"
+                    >
+                      {copiedType === 'full100' ? (
+                        <>
+                          <Check className="h-3.5 w-3.5" />
+                          Kopieret 100-korts liste!
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="h-3.5 w-3.5" />
+                          Kopiér Hele Decklisten
+                        </>
+                      )}
+                    </button>
+                  </div>
+                </div>
+
+                {/* Balance Warning if not 100 cards */}
+                {basePreconEntries.length > 0 && assembledFullDeck.totalCount !== 100 && (
+                  <div className="mt-3 flex items-center justify-between gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-200">
+                    <span>
+                      ⚖️ Decket har lige nu <strong>{assembledFullDeck.totalCount} kort</strong>{' '}
+                      ({assembledFullDeck.totalCount > 100
+                        ? `du mangler at skære ${assembledFullDeck.totalCount - 100} kort fra preconen`
+                        : `du har skåret ${100 - assembledFullDeck.totalCount} kort mere fra, end du har tilføjet`}).
+                    </span>
+                    <button
+                      onClick={() => setActiveTab('precon')}
+                      className="shrink-0 rounded-lg bg-amber-500/20 px-2.5 py-1 font-bold text-amber-300 hover:bg-amber-500/30"
+                    >
+                      Tilpas Cuts →
+                    </button>
+                  </div>
+                )}
+
+                {fullDeckLoadProgress && (
+                  <div className="mt-3 text-xs text-cyan-300">
+                    Henter korttyper og kortbilleder fra Scryfall ({fullDeckLoadProgress.loaded}/
+                    {fullDeckLoadProgress.total})...
+                  </div>
+                )}
+
+                {/* Filter & View Mode Toolbar */}
+                <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-slate-800 pt-3">
+                  <div className="flex flex-wrap gap-1.5">
+                    {[
+                      { id: 'all', label: `Alle kort (${assembledFullDeck.totalCount})` },
+                      { id: 'upgrades', label: `✨ Kun nye upgrades (${totalCardsAdded})` },
+                      {
+                        id: 'precon',
+                        label: `📦 Bevarede precon-kort (${Math.max(0, assembledFullDeck.totalCount - totalCardsAdded)})`,
+                      },
+                    ].map((f) => (
+                      <button
+                        key={f.id}
+                        onClick={() => setFullDeckFilter(f.id as any)}
+                        className={`rounded-lg px-2.5 py-1 text-xs font-bold transition ${
+                          fullDeckFilter === f.id
+                            ? 'bg-slate-700 text-white'
+                            : 'bg-slate-950/60 text-slate-400 hover:text-slate-200'
+                        }`}
+                      >
+                        {f.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="flex items-center gap-1 rounded-lg border border-slate-800 bg-slate-950 p-1">
+                    <button
+                      onClick={() => setFullDeckViewMode('categories')}
+                      className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-bold ${
+                        fullDeckViewMode === 'categories'
+                          ? 'bg-amber-500 text-slate-950'
+                          : 'text-slate-400 hover:text-white'
+                      }`}
+                    >
+                      <List className="h-3.5 w-3.5" />
+                      Kategorier
+                    </button>
+                    <button
+                      onClick={() => setFullDeckViewMode('gallery')}
+                      className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-bold ${
+                        fullDeckViewMode === 'gallery'
+                          ? 'bg-amber-500 text-slate-950'
+                          : 'text-slate-400 hover:text-white'
+                      }`}
+                    >
+                      <LayoutGrid className="h-3.5 w-3.5" />
+                      Kort-Galleri
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              {assembledFullDeck.totalCount === 0 ? (
+                <div className="rounded-2xl border border-dashed border-slate-800 p-10 text-center text-sm text-slate-400">
+                  Vælg først en Start-Precon under{' '}
+                  <button
+                    onClick={() => setActiveTab('precon')}
+                    className="font-bold text-amber-300 underline"
+                  >
+                    📦 1. Vælg Start-Precon (0 pt)
+                  </button>{' '}
+                  for at se hele dit færdige 100-korts deck!
+                </div>
+              ) : fullDeckViewMode === 'categories' ? (
+                <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                  {assembledFullDeck.groups.map((grp) => (
+                    <div
+                      key={grp.category}
+                      className="rounded-2xl border border-slate-800 bg-slate-900/70 p-4"
+                    >
+                      <div className="flex items-center justify-between border-b border-slate-800 pb-2">
+                        <h3 className="text-sm font-extrabold text-white">
+                          {grp.category}
+                        </h3>
+                        <span className="rounded-full bg-slate-800 px-2 py-0.5 font-mono text-xs font-bold text-slate-300">
+                          {grp.count}
+                        </span>
+                      </div>
+                      <ul className="mt-2.5 space-y-1.5">
+                        {grp.items.map((item) => (
+                          <li
+                            key={item.name}
+                            className={`flex items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-xs ${
+                              item.isUpgrade
+                                ? 'border-amber-500/40 bg-amber-500/10 text-amber-100'
+                                : 'border-slate-800/70 bg-slate-950/40 text-slate-200'
+                            }`}
+                          >
+                            <div className="flex min-w-0 items-center gap-2">
+                              <span className="font-mono text-[11px] text-slate-400">
+                                {item.count}x
+                              </span>
+                              <span className="truncate font-semibold">
+                                {item.isUpgrade && (
+                                  <span
+                                    className="mr-1 text-amber-400"
+                                    title="Nyt tilføjet upgrade-kort"
+                                  >
+                                    ✨
+                                  </span>
+                                )}
+                                {item.name}
+                              </span>
+                            </div>
+                            <span
+                              className={`shrink-0 font-mono text-[11px] font-bold ${
+                                item.isUpgrade ? 'text-amber-300' : 'text-emerald-400/80'
+                              }`}
+                            >
+                              {item.isUpgrade
+                                ? `${item.pointsCost.toFixed(1)} pt`
+                                : '0 pt'}
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4">
+                  {assembledFullDeck.filteredCards.map((item) => (
+                    <div
+                      key={item.name}
+                      className={`relative overflow-hidden rounded-xl border p-1.5 ${
+                        item.isUpgrade
+                          ? 'border-amber-500 bg-amber-500/10 shadow-md shadow-amber-500/15'
+                          : 'border-slate-800 bg-slate-900/60'
+                      }`}
+                    >
+                      {item.card?.image_url ? (
+                        <img
+                          src={item.card.image_url}
+                          alt={item.name}
+                          loading="lazy"
+                          className="w-full rounded-lg"
+                        />
+                      ) : (
+                        <div className="flex aspect-[2.5/3.5] items-center justify-center rounded-lg bg-slate-950 p-2 text-center text-xs font-bold text-slate-300">
+                          {item.name}
+                        </div>
+                      )}
+                      <div className="mt-1.5 flex items-center justify-between px-1 text-[11px]">
+                        <span className="truncate font-bold text-white">
+                          {item.count > 1 ? `${item.count}x ` : ''}
+                          {item.name}
+                        </span>
+                        <span
+                          className={`ml-1 shrink-0 font-mono font-bold ${
+                            item.isUpgrade ? 'text-amber-300' : 'text-emerald-400'
+                          }`}
+                        >
+                          {item.isUpgrade ? `✨ ${item.pointsCost.toFixed(1)}` : '0 pt'}
+                        </span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
           {/* TAB: SAVED DECKS LIBRARY */}
           {activeTab === 'saved' && (
             <div className="space-y-5">
@@ -1573,6 +2098,116 @@ export default function App() {
                   </div>
                 )}
               </div>
+
+              {/* Shared League Decks (when Cloud Sync is connected) */}
+              {leagueBuilds.length > 0 && (
+                <div className="rounded-2xl border border-cyan-500/30 bg-slate-900/70 p-5">
+                  <h3 className="text-base font-bold text-cyan-300">
+                    🏆 Kammeraternes Gemte Liga-Decks ({leagueBuilds.length})
+                  </h3>
+                  <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    {leagueBuilds.map((b) => (
+                      <div
+                        key={b.id}
+                        className="flex flex-col justify-between rounded-xl border border-slate-800 bg-slate-950/70 p-4"
+                      >
+                        <div>
+                          <div className="flex items-start justify-between gap-2">
+                            <div>
+                              <div className="font-extrabold text-white">{b.name}</div>
+                              <div className="text-[11px] font-semibold text-cyan-300">
+                                👤 {b.player || 'Spiller'}
+                              </div>
+                            </div>
+                            <span className="rounded-lg bg-slate-900 px-2 py-1 font-mono text-xs font-black text-amber-300">
+                              {(b.pointsUsedSnapshot ?? 0).toFixed(1)} / {b.budgetLimit} pt
+                            </span>
+                          </div>
+                          <div className="mt-2 text-xs text-slate-400">
+                            📦 Base: <span className="text-slate-200">{b.selectedPreconTitle}</span>
+                          </div>
+                        </div>
+                        <button
+                          onClick={() => handleLoadSavedBuild(b)}
+                          className="mt-3 inline-flex items-center justify-center gap-1.5 rounded-lg border border-cyan-500/40 bg-cyan-500/10 px-3 py-1.5 text-xs font-bold text-cyan-200 hover:bg-cyan-500/20"
+                        >
+                          <FolderOpen className="h-3.5 w-3.5" />
+                          Åbn & Se Deck
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Cloud Sync Setup Card */}
+              <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <Cloud className="h-4 w-4 text-cyan-400" />
+                    <h3 className="text-sm font-bold text-white">
+                      ☁️ Cloud-Login på tværs af PC & Mobil (Valgfrit Supabase-link)
+                    </h3>
+                  </div>
+                  <button
+                    onClick={() => setShowCloudSetup(!showCloudSetup)}
+                    className="text-xs font-semibold text-cyan-300 underline"
+                  >
+                    {showCloudSetup ? 'Skjul opsætning' : 'Forbind Cloud-database'}
+                  </button>
+                </div>
+                <p className="mt-1 text-xs text-slate-400">
+                  {getEnvOrSavedCloudConfig()
+                    ? '✅ Cloud-database er forbundet! Når du logger ind med dit Brugernavn + PIN, synkroniseres dine decks i skyen.'
+                    : 'Lige nu gemmer dit Brugernavn + PIN dine decks i denne browser. Vil I dele en gratis sky-database på tværs af alle enheder, kan I indsætte et gratis Supabase Project URL + Anon Key her.'}
+                </p>
+
+                {showCloudSetup && (
+                  <div className="mt-3 space-y-3 border-t border-slate-800 pt-3 text-xs">
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                      <input
+                        type="text"
+                        value={cloudUrlInput}
+                        onChange={(e) => setCloudUrlInput(e.target.value)}
+                        placeholder="Supabase Project URL (https://xyz.supabase.co)"
+                        className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-white"
+                      />
+                      <input
+                        type="text"
+                        value={cloudKeyInput}
+                        onChange={(e) => setCloudKeyInput(e.target.value)}
+                        placeholder="Supabase Public Anon Key"
+                        className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-white"
+                      />
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        onClick={() => {
+                          saveCloudConfig({
+                            supabaseUrl: cloudUrlInput,
+                            supabaseAnonKey: cloudKeyInput,
+                          });
+                          setSaveFeedback('☁️ Cloud-forbindelse gemt!');
+                          setTimeout(() => setSaveFeedback(null), 2500);
+                        }}
+                        className="rounded-lg bg-cyan-500 px-3.5 py-1.5 font-bold text-slate-950"
+                      >
+                        Gem Cloud-forbindelse
+                      </button>
+                      <button
+                        onClick={() => {
+                          navigator.clipboard.writeText(SUPABASE_SETUP_SQL);
+                          setSaveFeedback('📋 SQL-tabelscript kopieret!');
+                          setTimeout(() => setSaveFeedback(null), 2500);
+                        }}
+                        className="rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-slate-200"
+                      >
+                        Kopiér SQL til Supabase
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
             </div>
           )}
 
@@ -1647,6 +2282,116 @@ export default function App() {
                 {diffMessage && (
                   <div className="mt-4 rounded-xl border border-slate-700 bg-slate-950/80 p-3.5 text-xs text-slate-200">
                     {diffMessage}
+                  </div>
+                )}
+              </div>
+
+              {/* Shared League Decks (when Cloud Sync is connected) */}
+              {leagueBuilds.length > 0 && (
+                <div className="rounded-2xl border border-cyan-500/30 bg-slate-900/70 p-5">
+                  <h3 className="text-base font-bold text-cyan-300">
+                    🏆 Kammeraternes Gemte Liga-Decks ({leagueBuilds.length})
+                  </h3>
+                  <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    {leagueBuilds.map((b) => (
+                      <div
+                        key={b.id}
+                        className="flex flex-col justify-between rounded-xl border border-slate-800 bg-slate-950/70 p-4"
+                      >
+                        <div>
+                          <div className="flex items-start justify-between gap-2">
+                            <div>
+                              <div className="font-extrabold text-white">{b.name}</div>
+                              <div className="text-[11px] font-semibold text-cyan-300">
+                                👤 {b.player || 'Spiller'}
+                              </div>
+                            </div>
+                            <span className="rounded-lg bg-slate-900 px-2 py-1 font-mono text-xs font-black text-amber-300">
+                              {(b.pointsUsedSnapshot ?? 0).toFixed(1)} / {b.budgetLimit} pt
+                            </span>
+                          </div>
+                          <div className="mt-2 text-xs text-slate-400">
+                            📦 Base: <span className="text-slate-200">{b.selectedPreconTitle}</span>
+                          </div>
+                        </div>
+                        <button
+                          onClick={() => handleLoadSavedBuild(b)}
+                          className="mt-3 inline-flex items-center justify-center gap-1.5 rounded-lg border border-cyan-500/40 bg-cyan-500/10 px-3 py-1.5 text-xs font-bold text-cyan-200 hover:bg-cyan-500/20"
+                        >
+                          <FolderOpen className="h-3.5 w-3.5" />
+                          Åbn & Se Deck
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Cloud Sync Setup Card */}
+              <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <Cloud className="h-4 w-4 text-cyan-400" />
+                    <h3 className="text-sm font-bold text-white">
+                      ☁️ Cloud-Login på tværs af PC & Mobil (Valgfrit Supabase-link)
+                    </h3>
+                  </div>
+                  <button
+                    onClick={() => setShowCloudSetup(!showCloudSetup)}
+                    className="text-xs font-semibold text-cyan-300 underline"
+                  >
+                    {showCloudSetup ? 'Skjul opsætning' : 'Forbind Cloud-database'}
+                  </button>
+                </div>
+                <p className="mt-1 text-xs text-slate-400">
+                  {getEnvOrSavedCloudConfig()
+                    ? '✅ Cloud-database er forbundet! Når du logger ind med dit Brugernavn + PIN, synkroniseres dine decks i skyen.'
+                    : 'Lige nu gemmer dit Brugernavn + PIN dine decks i denne browser. Vil I dele en gratis sky-database på tværs af alle enheder, kan I indsætte et gratis Supabase Project URL + Anon Key her.'}
+                </p>
+
+                {showCloudSetup && (
+                  <div className="mt-3 space-y-3 border-t border-slate-800 pt-3 text-xs">
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                      <input
+                        type="text"
+                        value={cloudUrlInput}
+                        onChange={(e) => setCloudUrlInput(e.target.value)}
+                        placeholder="Supabase Project URL (https://xyz.supabase.co)"
+                        className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-white"
+                      />
+                      <input
+                        type="text"
+                        value={cloudKeyInput}
+                        onChange={(e) => setCloudKeyInput(e.target.value)}
+                        placeholder="Supabase Public Anon Key"
+                        className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-white"
+                      />
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        onClick={() => {
+                          saveCloudConfig({
+                            supabaseUrl: cloudUrlInput,
+                            supabaseAnonKey: cloudKeyInput,
+                          });
+                          setSaveFeedback('☁️ Cloud-forbindelse gemt!');
+                          setTimeout(() => setSaveFeedback(null), 2500);
+                        }}
+                        className="rounded-lg bg-cyan-500 px-3.5 py-1.5 font-bold text-slate-950"
+                      >
+                        Gem Cloud-forbindelse
+                      </button>
+                      <button
+                        onClick={() => {
+                          navigator.clipboard.writeText(SUPABASE_SETUP_SQL);
+                          setSaveFeedback('📋 SQL-tabelscript kopieret!');
+                          setTimeout(() => setSaveFeedback(null), 2500);
+                        }}
+                        className="rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-slate-200"
+                      >
+                        Kopiér SQL til Supabase
+                      </button>
+                    </div>
                   </div>
                 )}
               </div>
@@ -2167,6 +2912,80 @@ export default function App() {
           </div>
         </aside>
       </main>
+
+      {/* Player Login Modal (Simple Username + PIN!) */}
+      {showLoginModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 p-4 backdrop-blur-sm">
+          <div className="w-full max-w-md rounded-2xl border border-slate-700 bg-slate-900 p-6 shadow-2xl">
+            <div className="flex items-center justify-between">
+              <h2 className="text-lg font-extrabold text-white">
+                👤 Spiller-Login / Opret Profil
+              </h2>
+              <button
+                onClick={() => setShowLoginModal(false)}
+                className="text-xs font-bold text-slate-400 hover:text-white"
+              >
+                ✕ Luk
+              </button>
+            </div>
+            <p className="mt-1.5 text-xs text-slate-400">
+              Skriv dit spillernavn og en selvvalgt 4+ cifret PIN-kode. Hvis brugernavnet ikke findes endnu, oprettes din profil automatisk, så dine gemte decks knyttes til dit login!
+            </p>
+
+            <form onSubmit={handlePlayerLoginSubmit} className="mt-4 space-y-3">
+              <div>
+                <label className="text-xs font-bold text-slate-300">
+                  Spillernavn / Brugernavn
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={loginUsernameInput}
+                  onChange={(e) => setLoginUsernameInput(e.target.value)}
+                  placeholder="F.eks. Jacob"
+                  className="mt-1 w-full rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-sm text-white focus:border-amber-500 focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="text-xs font-bold text-slate-300">
+                  PIN-kode / Kodeord (mindst 4 tegn)
+                </label>
+                <input
+                  type="password"
+                  required
+                  value={loginPinInput}
+                  onChange={(e) => setLoginPinInput(e.target.value)}
+                  placeholder="••••"
+                  className="mt-1 w-full rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-sm text-white focus:border-amber-500 focus:outline-none"
+                />
+              </div>
+
+              {loginError && (
+                <div className="rounded-lg border border-rose-500/40 bg-rose-500/15 p-2.5 text-xs text-rose-200">
+                  ⚠️ {loginError}
+                </div>
+              )}
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setShowLoginModal(false)}
+                  className="rounded-xl border border-slate-700 px-4 py-2 text-xs font-bold text-slate-300 hover:bg-slate-800"
+                >
+                  Annuller
+                </button>
+                <button
+                  type="submit"
+                  disabled={isLoggingIn}
+                  className="rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 px-5 py-2 text-xs font-extrabold text-slate-950 shadow-lg shadow-amber-500/20 hover:brightness-110 disabled:opacity-50"
+                >
+                  {isLoggingIn ? 'Logger ind...' : 'Log ind / Opret'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
