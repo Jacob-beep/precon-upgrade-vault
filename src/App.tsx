@@ -23,6 +23,12 @@ import {
   Zap,
   Infinity as InfinityIcon,
   ExternalLink,
+  Save,
+  FolderOpen,
+  Download,
+  Upload,
+  FilePlus2,
+  CheckCircle2,
 } from 'lucide-react';
 import {
   CardValuationBreakdown,
@@ -59,6 +65,22 @@ interface CartItem {
   count: number;
 }
 
+interface SavedDeckBuild {
+  id: string;
+  name: string;
+  player?: string;
+  updatedAt: string;
+  budgetLimit: number;
+  maxSwapsLimit: number;
+  selectedPreconTitle: string;
+  selectedPreconSet: string;
+  basePreconEntries: ParsedDeckEntry[];
+  cart: CartItem[];
+  cuts: Record<string, number>;
+  engineConfig: EngineConfig;
+  pointsUsedSnapshot: number;
+}
+
 const BUDGET_PRESETS = [
   { label: 'Stramt (35 pt)', value: 35, desc: '~2 bomber eller 8-12 synergi-kort' },
   { label: 'Standard (60 pt)', value: 60, desc: '~3 bomber eller 12-18 solide upgrades' },
@@ -86,9 +108,17 @@ const TAG_TONE_CLASSES: Record<string, string> = {
 };
 
 const STORAGE_KEY = 'precon_upgrade_vault_state_v2';
+const SAVED_BUILDS_KEY = 'precon_upgrade_vault_saved_builds_v1';
 
 export default function App() {
-  const [activeTab, setActiveTab] = useState<'shop' | 'precon' | 'diff' | 'engine'>('shop');
+  const [activeTab, setActiveTab] = useState<'shop' | 'precon' | 'saved' | 'diff' | 'engine'>('shop');
+
+  // Saved Decks Library state
+  const [savedBuilds, setSavedBuilds] = useState<SavedDeckBuild[]>([]);
+  const [activeBuildId, setActiveBuildId] = useState<string | null>(null);
+  const [saveModalName, setSaveModalName] = useState<string>('');
+  const [savePlayerName, setSavePlayerName] = useState<string>('');
+  const [saveFeedback, setSaveFeedback] = useState<string | null>(null);
 
   const [precons, setPrecons] = useState<PreconDefinition[]>([]);
   const [preconSearch, setPreconSearch] = useState('');
@@ -133,7 +163,29 @@ export default function App() {
   );
   const [isResolvingPreconPL, setIsResolvingPreconPL] = useState(false);
 
-  const [copiedType, setCopiedType] = useState<'list' | 'share' | null>(null);
+  const [copiedType, setCopiedType] = useState<'list' | 'share' | 'full100' | null>(null);
+
+  // Load Saved Builds library from localStorage
+  useEffect(() => {
+    try {
+      const rawBuilds = localStorage.getItem(SAVED_BUILDS_KEY);
+      if (rawBuilds) {
+        const parsed = JSON.parse(rawBuilds);
+        if (Array.isArray(parsed)) setSavedBuilds(parsed);
+      }
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  function persistBuilds(nextBuilds: SavedDeckBuild[]) {
+    setSavedBuilds(nextBuilds);
+    try {
+      localStorage.setItem(SAVED_BUILDS_KEY, JSON.stringify(nextBuilds));
+    } catch {
+      // ignore
+    }
+  }
 
   // 1. Load precons.json + saved state (or shared URL hash)
   useEffect(() => {
@@ -146,9 +198,41 @@ export default function App() {
     const shared = params.get('share');
     if (shared) {
       try {
-        const decoded = JSON.parse(decodeURIComponent(atob(shared)));
+      const decoded = JSON.parse(decodeURIComponent(atob(shared)));
         if (decoded.budget) setBudgetLimit(Number(decoded.budget));
-        if (decoded.title) setSelectedPreconTitle(decoded.title);
+        if (decoded.buildName) setSaveModalName(String(decoded.buildName));
+        if (decoded.player) setSavePlayerName(String(decoded.player));
+        if (decoded.title) {
+          setSelectedPreconTitle(decoded.title);
+          // Match official precon automatically if title matches!
+          fetch(`${import.meta.env.BASE_URL}precons.json`)
+            .then((r) => r.json())
+            .then((allP: PreconDefinition[]) => {
+              const matched = allP.find(
+                (p) => p.name.toLowerCase() === String(decoded.title).toLowerCase()
+              );
+              if (matched) {
+                const merged = new Map<string, ParsedDeckEntry>();
+                for (const name of matched.commanders) {
+                  merged.set(name.toLowerCase(), { name, count: 1, isCommander: true });
+                }
+                for (const c of matched.cards) {
+                  const k = c.name.toLowerCase();
+                  const prev = merged.get(k);
+                  if (prev) prev.count += c.count;
+                  else merged.set(k, { name: c.name, count: c.count, isCommander: false });
+                }
+                setBasePreconEntries(Array.from(merged.values()));
+                setSelectedPreconSet(
+                  `${matched.set} (${matched.date.slice(0, 4)}) • 0.0 pt baseline`
+                );
+              }
+            })
+            .catch(() => {});
+        }
+        if (decoded.cuts && typeof decoded.cuts === 'object') {
+          setCuts(decoded.cuts);
+        }
         if (Array.isArray(decoded.upgrades) && decoded.upgrades.length > 0) {
           const names = decoded.upgrades.map((u: any) => u[1]);
           resolveCardsByNames(names).then((map) => {
@@ -179,6 +263,9 @@ export default function App() {
         if (parsed.cuts) setCuts(parsed.cuts);
         if (parsed.engineConfig)
           setEngineConfig({ ...DEFAULT_ENGINE_CONFIG, ...parsed.engineConfig });
+        if (parsed.activeBuildId) setActiveBuildId(parsed.activeBuildId);
+        if (parsed.saveModalName) setSaveModalName(parsed.saveModalName);
+        if (parsed.savePlayerName) setSavePlayerName(parsed.savePlayerName);
       }
     } catch {
       // ignore
@@ -199,6 +286,9 @@ export default function App() {
           cart,
           cuts,
           engineConfig,
+          activeBuildId,
+          saveModalName,
+          savePlayerName,
         })
       );
     } catch {
@@ -213,6 +303,9 @@ export default function App() {
     cart,
     cuts,
     engineConfig,
+    activeBuildId,
+    saveModalName,
+    savePlayerName,
   ]);
 
   // Initial showcase search
@@ -631,16 +724,169 @@ export default function App() {
   }
 
   function handleShareUrl() {
+    // Only include non-zero cuts to keep URL compact
+    const activeCuts: Record<string, number> = {};
+    for (const [k, v] of Object.entries(cuts)) {
+      if ((v as number) > 0) activeCuts[k] = v as number;
+    }
     const payload = {
       budget: budgetLimit,
       title: selectedPreconTitle,
+      buildName: saveModalName || undefined,
+      player: savePlayerName || undefined,
       upgrades: cart.map((c) => [c.count, c.card.name]),
+      cuts: Object.keys(activeCuts).length > 0 ? activeCuts : undefined,
     };
     const encoded = btoa(encodeURIComponent(JSON.stringify(payload)));
     const url = `${window.location.origin}${window.location.pathname}?share=${encoded}`;
     navigator.clipboard.writeText(url);
     setCopiedType('share');
     setTimeout(() => setCopiedType(null), 2500);
+  }
+
+  function handleCopyFull100Decklist() {
+    const lines: string[] = [];
+    for (const entry of basePreconEntries) {
+      const cutQty = cuts[entry.name] || 0;
+      const net = entry.count - cutQty;
+      if (net > 0) {
+        lines.push(`${net} ${entry.name}${entry.isCommander ? ' [Commander]' : ''}`);
+      }
+    }
+    for (const item of cart) {
+      lines.push(`${item.count} ${item.card.name}`);
+    }
+    navigator.clipboard.writeText(lines.join('\n'));
+    setCopiedType('full100');
+    setTimeout(() => setCopiedType(null), 2300);
+  }
+
+  // === SAVED DECKS LIBRARY ACTIONS ===
+  function handleSaveBuild(asNew = false) {
+    const fallbackName =
+      selectedPreconTitle !== 'Ingen specifik precon valgt (Fri Shop)'
+        ? `${selectedPreconTitle} (${totalPointsUsed.toFixed(0)}/${budgetLimit} pt)`
+        : `Upgrade Build #${savedBuilds.length + 1}`;
+    const finalName = saveModalName.trim() || fallbackName;
+
+    const existingIdx =
+      !asNew && activeBuildId
+        ? savedBuilds.findIndex((b) => b.id === activeBuildId)
+        : -1;
+
+    const id =
+      existingIdx > -1
+        ? savedBuilds[existingIdx].id
+        : `build_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+
+    const record: SavedDeckBuild = {
+      id,
+      name: finalName,
+      player: savePlayerName.trim() || undefined,
+      updatedAt: new Date().toISOString(),
+      budgetLimit,
+      maxSwapsLimit,
+      selectedPreconTitle,
+      selectedPreconSet,
+      basePreconEntries,
+      cart,
+      cuts,
+      engineConfig,
+      pointsUsedSnapshot: totalPointsUsed,
+    };
+
+    let next: SavedDeckBuild[];
+    if (existingIdx > -1) {
+      next = [...savedBuilds];
+      next[existingIdx] = record;
+    } else {
+      next = [record, ...savedBuilds];
+    }
+
+    persistBuilds(next);
+    setActiveBuildId(id);
+    setSaveModalName(finalName);
+    setSaveFeedback(
+      existingIdx > -1 ? `✅ Opdaterede "${finalName}"!` : `💾 Gemte nyt deck "${finalName}"!`
+    );
+    setTimeout(() => setSaveFeedback(null), 2600);
+  }
+
+  function handleLoadSavedBuild(build: SavedDeckBuild) {
+    setActiveBuildId(build.id);
+    setSaveModalName(build.name);
+    setSavePlayerName(build.player || '');
+    setBudgetLimit(build.budgetLimit);
+    setMaxSwapsLimit(build.maxSwapsLimit || 0);
+    setSelectedPreconTitle(build.selectedPreconTitle);
+    setSelectedPreconSet(build.selectedPreconSet);
+    setBasePreconEntries(build.basePreconEntries || []);
+    setCart(build.cart || []);
+    setCuts(build.cuts || {});
+    setEngineConfig({ ...DEFAULT_ENGINE_CONFIG, ...(build.engineConfig || {}) });
+    setResolvedPreconCards(new Map());
+    setSaveFeedback(`📂 Indlæste "${build.name}"`);
+    setTimeout(() => setSaveFeedback(null), 2200);
+  }
+
+  function handleStartFreshDeck() {
+    setActiveBuildId(null);
+    setSaveModalName('');
+    setBasePreconEntries([]);
+    setSelectedPreconTitle('Ingen specifik precon valgt (Fri Shop)');
+    setSelectedPreconSet('Start altid på 0.0 pt');
+    setCart([]);
+    setCuts({});
+    setResolvedPreconCards(new Map());
+    setActiveTab('precon');
+  }
+
+  function handleDeleteSavedBuild(id: string) {
+    const next = savedBuilds.filter((b) => b.id !== id);
+    persistBuilds(next);
+    if (activeBuildId === id) {
+      setActiveBuildId(null);
+    }
+  }
+
+  function handleExportBuildsJson() {
+    const blob = new Blob([JSON.stringify(savedBuilds, null, 2)], {
+      type: 'application/json',
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `precon-upgrade-decks-${new Date().toISOString().slice(0, 10)}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  }
+
+  function handleImportBuildsJson(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const parsed = JSON.parse(String(reader.result));
+        if (Array.isArray(parsed)) {
+          const mergedMap = new Map<string, SavedDeckBuild>();
+          for (const b of savedBuilds) mergedMap.set(b.id, b);
+          for (const b of parsed) {
+            if (b && b.id && b.name) mergedMap.set(b.id, b);
+          }
+          const combined = Array.from(mergedMap.values()).sort((a, b) =>
+            (b.updatedAt || '').localeCompare(a.updatedAt || '')
+          );
+          persistBuilds(combined);
+          setSaveFeedback(`✅ Importerede ${parsed.length} gemte decks!`);
+          setTimeout(() => setSaveFeedback(null), 2800);
+        }
+      } catch {
+        alert('Ugyldig JSON-backupfil');
+      }
+    };
+    reader.readAsText(file);
+    e.target.value = '';
   }
 
   const filteredPrecons = useMemo(() => {
@@ -796,6 +1042,12 @@ export default function App() {
                 label: '📦 1. Vælg Start-Precon (0 pt)',
                 icon: Layers,
                 badge: basePreconEntries.length > 0 ? 'Aktiv' : undefined,
+              },
+              {
+                id: 'saved',
+                label: '💾 Mine Gemte Decks',
+                icon: FolderOpen,
+                badge: savedBuilds.length > 0 ? `${savedBuilds.length}` : undefined,
               },
               { id: 'diff', label: '🔄 Auto-Scan Opgraderet Deck', icon: GitCompare },
               { id: 'engine', label: '⚙️ Motor & Point-Regler', icon: SlidersHorizontal },
@@ -1123,6 +1375,207 @@ export default function App() {
             </div>
           )}
 
+          {/* TAB: SAVED DECKS LIBRARY */}
+          {activeTab === 'saved' && (
+            <div className="space-y-5">
+              {/* Save Current Build Form */}
+              <div className="rounded-2xl border border-amber-500/30 bg-slate-900/80 p-5 shadow-xl">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h2 className="text-base font-bold text-white">
+                      💾 Gem dit nuværende Precon-Build
+                    </h2>
+                    <p className="text-xs text-slate-400">
+                      Aktiv precon: <strong className="text-amber-300">{selectedPreconTitle}</strong> •{' '}
+                      <strong>{totalPointsUsed.toFixed(1)} / {budgetLimit} pt</strong> ({totalCardsAdded} nye kort, {totalCardsCut} cuts)
+                    </p>
+                  </div>
+                  <button
+                    onClick={handleStartFreshDeck}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-bold text-slate-200 hover:border-emerald-500/50 hover:text-emerald-300"
+                  >
+                    <FilePlus2 className="h-3.5 w-3.5" />
+                    Start helt nyt deck
+                  </button>
+                </div>
+
+                <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
+                  <div className="sm:col-span-2">
+                    <label className="text-[11px] font-bold uppercase text-slate-400">
+                      Navn på deck / version
+                    </label>
+                    <input
+                      type="text"
+                      value={saveModalName}
+                      onChange={(e) => setSaveModalName(e.target.value)}
+                      placeholder={`F.eks. "${
+                        selectedPreconTitle !== 'Ingen specifik precon valgt (Fri Shop)'
+                          ? selectedPreconTitle
+                          : 'Dino Precon'
+                      } - 60pt Synergi"`}
+                      className="mt-1 w-full rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2 text-sm text-white placeholder-slate-500 focus:border-amber-500 focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-[11px] font-bold uppercase text-slate-400">
+                      Spiller (valgfrit)
+                    </label>
+                    <input
+                      type="text"
+                      value={savePlayerName}
+                      onChange={(e) => setSavePlayerName(e.target.value)}
+                      placeholder="F.eks. Jacob"
+                      className="mt-1 w-full rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2 text-sm text-white placeholder-slate-500 focus:border-amber-500 focus:outline-none"
+                    />
+                  </div>
+                </div>
+
+                <div className="mt-3 flex flex-wrap items-center gap-2.5">
+                  <button
+                    onClick={() => handleSaveBuild(false)}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 px-4 py-2 text-xs font-extrabold text-slate-950 shadow-lg shadow-amber-500/20 hover:brightness-110"
+                  >
+                    <Save className="h-4 w-4" />
+                    {activeBuildId ? 'Gem ændringer på aktivt deck' : 'Gem i Mine Decks'}
+                  </button>
+
+                  {activeBuildId && (
+                    <button
+                      onClick={() => handleSaveBuild(true)}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-amber-500/40 bg-amber-500/15 px-3.5 py-2 text-xs font-bold text-amber-300 hover:bg-amber-500/25"
+                    >
+                      <FilePlus2 className="h-3.5 w-3.5" />
+                      Gem som ny kopi
+                    </button>
+                  )}
+
+                  {saveFeedback && (
+                    <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-400">
+                      <CheckCircle2 className="h-4 w-4" />
+                      {saveFeedback}
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              {/* Saved Builds List + JSON Backup Export/Import */}
+              <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-5">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h3 className="text-base font-bold text-white">
+                      📚 Dine Gemte Precon-Decks ({savedBuilds.length})
+                    </h3>
+                    <p className="text-xs text-slate-400">
+                      Gemmes lokalt i din browser. Brug Backup-eksport hvis du vil gemme en fil på PC&apos;en eller sende hele din mappe til din kammerat.
+                    </p>
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    {savedBuilds.length > 0 && (
+                      <button
+                        onClick={handleExportBuildsJson}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-semibold text-slate-200 hover:border-cyan-500/50 hover:text-cyan-300"
+                      >
+                        <Download className="h-3.5 w-3.5" />
+                        Eksportér Backup (.json)
+                      </button>
+                    )}
+                    <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-semibold text-slate-200 hover:border-amber-500/50 hover:text-amber-300">
+                      <Upload className="h-3.5 w-3.5" />
+                      Importér (.json)
+                      <input
+                        type="file"
+                        accept=".json,application/json"
+                        onChange={handleImportBuildsJson}
+                        className="hidden"
+                      />
+                    </label>
+                  </div>
+                </div>
+
+                {savedBuilds.length === 0 ? (
+                  <div className="mt-4 rounded-xl border border-dashed border-slate-800 p-8 text-center text-xs text-slate-500">
+                    Du har ingen gemte decks i mappen endnu. Vælg en precon, køb et par upgrades og tryk på <strong>&quot;Gem i Mine Decks&quot;</strong> ovenfor (eller på Hurtig-Gem knappen i din kurv til højre)!
+                  </div>
+                ) : (
+                  <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    {savedBuilds.map((b) => {
+                      const isCurrent = b.id === activeBuildId;
+                      const upgCount = (b.cart || []).reduce((acc, c) => acc + c.count, 0);
+                      const cutCount = Object.values(b.cuts || {}).reduce(
+                        (acc: number, n: number) => acc + n,
+                        0
+                      );
+                      return (
+                        <div
+                          key={b.id}
+                          className={`flex flex-col justify-between rounded-xl border p-4 transition ${
+                            isCurrent
+                              ? 'border-amber-500 bg-amber-500/10 shadow-lg shadow-amber-500/10'
+                              : 'border-slate-800 bg-slate-950/70 hover:border-slate-700'
+                          }`}
+                        >
+                          <div>
+                            <div className="flex items-start justify-between gap-2">
+                              <div>
+                                <div className="flex items-center gap-1.5">
+                                  <span className="font-extrabold text-white">{b.name}</span>
+                                  {isCurrent && (
+                                    <span className="rounded bg-amber-500 px-1.5 py-0.5 text-[10px] font-black text-slate-950">
+                                      AKTIV
+                                    </span>
+                                  )}
+                                </div>
+                                {b.player && (
+                                  <span className="text-[11px] font-semibold text-cyan-300">
+                                    👤 {b.player}
+                                  </span>
+                                )}
+                              </div>
+                              <span className="shrink-0 rounded-lg bg-slate-900 px-2 py-1 font-mono text-xs font-black text-amber-300">
+                                {(b.pointsUsedSnapshot ?? 0).toFixed(1)} / {b.budgetLimit} pt
+                              </span>
+                            </div>
+
+                            <div className="mt-2 text-xs text-slate-400">
+                              📦 Base: <span className="text-slate-200">{b.selectedPreconTitle}</span>
+                            </div>
+                            <div className="mt-1 text-[11px] text-slate-500">
+                              +{upgCount} nye kort • -{cutCount} cuts • Gemt{' '}
+                              {new Date(b.updatedAt).toLocaleDateString('da-DK', {
+                                day: '2-digit',
+                                month: 'short',
+                                hour: '2-digit',
+                                minute: '2-digit',
+                              })}
+                            </div>
+                          </div>
+
+                          <div className="mt-3 flex items-center justify-between gap-2 border-t border-slate-800/80 pt-3">
+                            <button
+                              onClick={() => handleLoadSavedBuild(b)}
+                              className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-amber-500 px-3 py-1.5 text-xs font-extrabold text-slate-950 hover:brightness-110"
+                            >
+                              <FolderOpen className="h-3.5 w-3.5" />
+                              Indlæs Deck
+                            </button>
+                            <button
+                              onClick={() => handleDeleteSavedBuild(b.id)}
+                              title="Slet gemt deck"
+                              className="rounded-lg border border-slate-800 bg-slate-900 p-1.5 text-slate-400 hover:border-rose-500/40 hover:text-rose-400"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
           {/* TAB 3: AUTO-DIFF SCANNER */}
           {activeTab === 'diff' && (
             <div className="space-y-5">
@@ -1430,23 +1883,46 @@ export default function App() {
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <ShoppingBag className="h-5 w-5 text-amber-400" />
-                <h2 className="text-base font-extrabold text-white">
-                  Din Upgrade-Kurv
-                </h2>
+                <div>
+                  <h2 className="text-base font-extrabold text-white">
+                    Din Upgrade-Kurv
+                  </h2>
+                  {activeBuildId && saveModalName && (
+                    <div className="text-[11px] font-semibold text-emerald-400">
+                      💾 Aktivt: {saveModalName}
+                    </div>
+                  )}
+                </div>
               </div>
-              {cart.length > 0 && (
+              <div className="flex items-center gap-2">
                 <button
-                  onClick={() => {
-                    setCart([]);
-                    setCuts({});
-                  }}
-                  className="inline-flex items-center gap-1 text-xs text-slate-400 hover:text-rose-400"
+                  onClick={() => handleSaveBuild(false)}
+                  title="Hurtig-gem dette build i Mine Gemte Decks"
+                  className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-1 text-xs font-bold text-emerald-300 hover:bg-emerald-500/25"
                 >
-                  <Trash2 className="h-3.5 w-3.5" />
-                  Tøm
+                  <Save className="h-3.5 w-3.5" />
+                  Gem
                 </button>
-              )}
+                {cart.length > 0 && (
+                  <button
+                    onClick={() => {
+                      setCart([]);
+                      setCuts({});
+                    }}
+                    className="inline-flex items-center gap-1 text-xs text-slate-400 hover:text-rose-400"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    Tøm
+                  </button>
+                )}
+              </div>
             </div>
+
+            {saveFeedback && (
+              <div className="mt-2 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-1.5 text-xs font-semibold text-emerald-300">
+                {saveFeedback}
+              </div>
+            )}
 
             {/* Summary KPIs */}
             <div className="mt-4 grid grid-cols-3 gap-2 rounded-xl border border-slate-800 bg-slate-950/70 p-3 text-center">
@@ -1651,23 +2127,41 @@ export default function App() {
             </div>
 
             {cart.length > 0 && (
-              <div className="mt-4 flex gap-2 border-t border-slate-800 pt-3">
+              <div className="mt-4 flex flex-col gap-2 border-t border-slate-800 pt-3">
                 <button
                   onClick={handleCopyUpgrades}
-                  className="flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-amber-500 py-2.5 text-xs font-extrabold text-slate-950 shadow-lg shadow-amber-500/20 hover:brightness-110"
+                  className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-amber-500 py-2.5 text-xs font-extrabold text-slate-950 shadow-lg shadow-amber-500/20 hover:brightness-110"
                 >
                   {copiedType === 'list' ? (
                     <>
                       <Check className="h-4 w-4" />
-                      Kopieret til udklipsholder!
+                      Kopieret Upgrades + Cuts!
                     </>
                   ) : (
                     <>
                       <Copy className="h-4 w-4" />
-                      Kopiér Upgrade-Liste
+                      Kopiér Upgrade-Liste (+Cuts)
                     </>
                   )}
                 </button>
+                {basePreconEntries.length > 0 && (
+                  <button
+                    onClick={handleCopyFull100Decklist}
+                    className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800/80 py-2 text-xs font-bold text-slate-200 hover:border-amber-500/50 hover:text-amber-200"
+                  >
+                    {copiedType === 'full100' ? (
+                      <>
+                        <Check className="h-3.5 w-3.5 text-emerald-400" />
+                        Hele 100-korts listen kopieret!
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="h-3.5 w-3.5" />
+                        Kopiér Fuld 100-Korts Deckliste (til Archidekt/Moxfield)
+                      </>
+                    )}
+                  </button>
+                )}
               </div>
             )}
           </div>
