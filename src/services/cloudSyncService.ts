@@ -23,6 +23,11 @@ const SESSION_KEY = 'precon_vault_user_session_v1';
 const CLOUD_CFG_KEY = 'precon_vault_cloud_cfg_v1';
 const LOCAL_USERS_KEY = 'precon_vault_local_users_v1';
 
+// Built-in default Supabase Cloud for Precon Upgrade Vault!
+const DEFAULT_SUPABASE_URL = 'https://wfrddmvvfgsdekauijpd.supabase.co';
+const DEFAULT_SUPABASE_PUBLISHABLE_KEY =
+  'sb_publishable_U41pGVyfrAfQxsFr6PJLSQ_PELdGGCR';
+
 export function getEnvOrSavedCloudConfig(): CloudConfig | null {
   const envUrl = import.meta.env.VITE_SUPABASE_URL as string | undefined;
   const envKey = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined;
@@ -43,7 +48,10 @@ export function getEnvOrSavedCloudConfig(): CloudConfig | null {
   } catch {
     // ignore
   }
-  return null;
+  return {
+    supabaseUrl: DEFAULT_SUPABASE_URL,
+    supabaseAnonKey: DEFAULT_SUPABASE_PUBLISHABLE_KEY,
+  };
 }
 
 export function saveCloudConfig(cfg: CloudConfig | null) {

@@ -234,20 +234,44 @@ export default function App() {
 
     if (userSession) {
       setSavePlayerName(userSession.username);
-      fetchCloudDecks(userSession).then((cloudRes) => {
+      fetchCloudDecks(userSession).then(async (cloudRes) => {
         if (cloudRes) {
           setLeagueBuilds(cloudRes.leagueDecks);
-          if (cloudRes.myDecks.length > 0) {
-            setSavedBuilds(cloudRes.myDecks);
-            localStorage.setItem(
-              activeBuildsStorageKey,
-              JSON.stringify(cloudRes.myDecks)
-            );
+          // Merge any local-only decks up to the cloud so nothing saved earlier is lost!
+          const cloudIds = new Set(cloudRes.myDecks.map((d: any) => d.id));
+          let localList: SavedDeckBuild[] = [];
+          try {
+            const rawLocal = localStorage.getItem(activeBuildsStorageKey);
+            const rawAnon = localStorage.getItem(SAVED_BUILDS_KEY);
+            const a = rawLocal ? JSON.parse(rawLocal) : [];
+            const b = rawAnon ? JSON.parse(rawAnon) : [];
+            localList = [...(Array.isArray(a) ? a : []), ...(Array.isArray(b) ? b : [])];
+          } catch {
+            // ignore
           }
+          const unsynced = localList.filter(
+            (d) =>
+              d &&
+              d.id &&
+              !cloudIds.has(d.id) &&
+              (!d.player || d.player.toLowerCase() === userSession.username.toLowerCase())
+          );
+          for (const d of unsynced) {
+            await upsertCloudDeck(userSession, { ...d, player: userSession.username }, true);
+          }
+          const mergedMyDecks = [
+            ...cloudRes.myDecks,
+            ...unsynced.map((d) => ({ ...d, player: userSession.username })),
+          ];
+          setSavedBuilds(mergedMyDecks);
+          localStorage.setItem(activeBuildsStorageKey, JSON.stringify(mergedMyDecks));
         }
       });
     } else {
-      setLeagueBuilds([]);
+      // Even when not logged in yet, show shared league decks from the cloud!
+      fetchCloudDecks({ username: '__guest__', pinHash: '' }).then((cloudRes) => {
+        if (cloudRes) setLeagueBuilds(cloudRes.leagueDecks);
+      });
     }
   }, [activeBuildsStorageKey, userSession]);
 
