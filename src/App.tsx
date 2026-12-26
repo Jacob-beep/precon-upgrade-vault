@@ -1799,7 +1799,7 @@ export default function App() {
                   Du har ingen gemte decks endnu. Vælg en officiel Start-Precon herunder for at begynde fra 0.0 pt.
                 </div>
               ) : (
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
                   {savedBuilds.map((b) => {
                     const upgCnt = (b.cart || []).reduce((s, c) => s + c.count, 0);
                     const cutCnt = Object.values(b.cuts || {}).reduce(
@@ -1807,39 +1807,50 @@ export default function App() {
                       0
                     );
                     const cmdArt = getCommanderArtUrl(getBuildCommanderName(b));
+                    const pct = Math.min(
+                      100,
+                      Math.round(((b.pointsUsedSnapshot ?? 0) / Math.max(1, b.budgetLimit)) * 100)
+                    );
                     return (
                       <div
                         key={b.id}
-                        className="flex flex-col justify-between rounded-xl border border-[#2e2823] bg-[#1e1a17] p-4 transition hover:border-[#453b33]"
+                        className="group flex flex-col justify-between overflow-hidden rounded-2xl border border-[#2e2823] bg-[#1e1a17] transition-all duration-200 hover:-translate-y-0.5 hover:border-[#8c7048] hover:shadow-xl hover:shadow-black/50"
                       >
-                        <div className="flex items-start gap-3">
-                          {cmdArt && (
-                            <img
-                              src={cmdArt}
-                              alt=""
-                              loading="lazy"
-                              className="h-14 w-16 shrink-0 rounded-lg border border-[#3a322c] bg-[#151210] object-cover"
-                            />
-                          )}
-                          <div className="min-w-0 flex-1">
-                            <div className="flex items-start justify-between gap-2">
-                              <h3 className="truncate text-sm font-semibold text-[#f3efe9]">
-                                {stripStalePointsSuffix(b.name)}
-                              </h3>
-                              <span className="shrink-0 rounded-md bg-[#2a231e] px-2 py-0.5 font-mono text-xs text-[#e7cba0]">
-                                {(b.pointsUsedSnapshot ?? 0).toFixed(1)} / {b.budgetLimit} pt
-                              </span>
-                            </div>
-                            <p className="mt-1 truncate text-xs text-[#9c9186]">
+                        <div>
+                          <div className="relative h-40 w-full overflow-hidden bg-[#151210]">
+                            {cmdArt && (
+                              <img
+                                src={cmdArt}
+                                alt=""
+                                loading="lazy"
+                                className="h-full w-full object-cover object-top transition duration-500 group-hover:scale-105"
+                              />
+                            )}
+                            <div className="absolute inset-0 bg-gradient-to-t from-[#1e1a17] via-[#1e1a17]/20 to-transparent" />
+                            <span className="absolute top-3 right-3 rounded-full border border-[#4a3e32] bg-[#151210]/85 px-2.5 py-0.5 font-mono text-xs font-medium text-[#e7cba0] backdrop-blur-xs">
+                              {(b.pointsUsedSnapshot ?? 0).toFixed(1)} / {b.budgetLimit} pt
+                            </span>
+                          </div>
+                          <div className="px-4 pt-1">
+                            <h3 className="truncate text-sm font-semibold text-[#f3efe9]">
+                              {stripStalePointsSuffix(b.name)}
+                            </h3>
+                            <p className="mt-0.5 truncate text-xs text-[#c6a36e]">
                               {b.selectedPreconTitle}
                             </p>
                             <p className="mt-1 text-[11px] text-[#786e65]">
                               +{upgCnt} nye kort · -{cutCnt} taget ud
                             </p>
+                            <div className="mt-2.5 h-1.5 w-full overflow-hidden rounded-full bg-[#2a2420]">
+                              <div
+                                className="h-full rounded-full bg-[#c6a36e] transition-all"
+                                style={{ width: `${pct}%` }}
+                              />
+                            </div>
                           </div>
                         </div>
 
-                        <div className="mt-4 flex items-center gap-2 pt-2 border-t border-[#27221e]">
+                        <div className="mt-4 flex items-center gap-2 border-t border-[#27221e] px-4 py-3">
                           <button
                             onClick={() => handleLoadSavedBuild(b, 'build')}
                             className="flex-1 rounded-lg bg-[#2c2520] py-1.5 text-xs font-medium text-[#f3efe9] hover:bg-[#382f29]"
@@ -1875,39 +1886,45 @@ export default function App() {
                     Kammeraternes Liga-Decks ({leagueBuilds.length})
                   </h2>
                 </div>
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
                   {leagueBuilds.map((b) => {
                     const cmdArt = getCommanderArtUrl(getBuildCommanderName(b));
+                    const pct = Math.min(
+                      100,
+                      Math.round(((b.pointsUsedSnapshot ?? 0) / Math.max(1, b.budgetLimit)) * 100)
+                    );
                     return (
                       <div
                         key={b.id}
                         onClick={() => handleLoadSavedBuild(b, 'full', true)}
-                        className="flex cursor-pointer items-center gap-3 rounded-xl border border-[#2a2420] bg-[#1c1815] p-3.5 transition hover:border-[#453b33]"
+                        className="group cursor-pointer overflow-hidden rounded-2xl border border-[#2a2420] bg-[#1e1a17] transition-all duration-200 hover:-translate-y-0.5 hover:border-[#8c7048] hover:shadow-xl hover:shadow-black/50"
                       >
-                        {cmdArt && (
-                          <img
-                            src={cmdArt}
-                            alt=""
-                            loading="lazy"
-                            className="h-14 w-16 shrink-0 rounded-lg border border-[#3a322c] bg-[#151210] object-cover"
-                          />
-                        )}
-                        <div className="min-w-0 flex-1">
-                          <div className="flex items-start justify-between gap-2">
-                            <div className="min-w-0">
-                              <div className="truncate text-sm font-semibold text-[#e7e2dc]">
-                                {stripStalePointsSuffix(b.name)}
-                              </div>
-                              <div className="text-xs text-[#c6a36e]">
-                                {b.player || 'Spiller'}
-                              </div>
-                            </div>
-                            <span className="shrink-0 font-mono text-xs text-[#a89e93]">
-                              {(b.pointsUsedSnapshot ?? 0).toFixed(1)} / {b.budgetLimit} pt
-                            </span>
+                        <div className="relative h-40 w-full overflow-hidden bg-[#151210]">
+                          {cmdArt && (
+                            <img
+                              src={cmdArt}
+                              alt=""
+                              loading="lazy"
+                              className="h-full w-full object-cover object-top transition duration-500 group-hover:scale-105"
+                            />
+                          )}
+                          <div className="absolute inset-0 bg-gradient-to-t from-[#1e1a17] via-[#1e1a17]/20 to-transparent" />
+                          <span className="absolute top-3 right-3 rounded-full border border-[#4a3e32] bg-[#151210]/85 px-2.5 py-0.5 font-mono text-xs font-medium text-[#e7cba0] backdrop-blur-xs">
+                            {(b.pointsUsedSnapshot ?? 0).toFixed(1)} / {b.budgetLimit} pt
+                          </span>
+                        </div>
+                        <div className="px-4 pt-1 pb-4">
+                          <div className="truncate text-sm font-semibold text-[#f3efe9]">
+                            {stripStalePointsSuffix(b.name)}
                           </div>
-                          <div className="mt-1 truncate text-xs text-[#8c8278]">
-                            Base: {b.selectedPreconTitle}
+                          <div className="mt-0.5 text-xs text-[#c6a36e]">
+                            {b.player || 'Spiller'} · Base: {b.selectedPreconTitle}
+                          </div>
+                          <div className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-[#2a2420]">
+                            <div
+                              className="h-full rounded-full bg-[#c6a36e]"
+                              style={{ width: `${pct}%` }}
+                            />
                           </div>
                         </div>
                       </div>
@@ -1990,31 +2007,32 @@ export default function App() {
                 />
               </div>
 
-              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
                 {filteredPrecons.map((p) => {
                   const cmdArt = getCommanderArtUrl(p.commanders[0]);
                   return (
                     <button
                       key={p.id}
                       onClick={() => selectOfficialPrecon(p)}
-                      className="flex items-center gap-3 rounded-xl border border-[#2a2420] bg-[#1e1a17] p-3 text-left transition hover:border-[#524436] hover:bg-[#231e1a]"
+                      className="group overflow-hidden rounded-2xl border border-[#2a2420] bg-[#1e1a17] text-left transition-all duration-200 hover:-translate-y-0.5 hover:border-[#8c7048] hover:shadow-xl hover:shadow-black/50"
                     >
-                      {cmdArt && (
-                        <img
-                          src={cmdArt}
-                          alt={p.commanders[0] || p.name}
-                          loading="lazy"
-                          className="h-14 w-16 shrink-0 rounded-lg border border-[#3a322c] bg-[#151210] object-cover"
-                        />
-                      )}
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="truncate text-sm font-semibold text-[#f3efe9]">
-                            {p.name}
-                          </span>
-                          <span className="shrink-0 text-[11px] text-[#786e65]">
-                            {p.date.slice(0, 4)}
-                          </span>
+                      <div className="relative h-36 w-full overflow-hidden bg-[#151210]">
+                        {cmdArt && (
+                          <img
+                            src={cmdArt}
+                            alt={p.commanders[0] || p.name}
+                            loading="lazy"
+                            className="h-full w-full object-cover object-top transition duration-500 group-hover:scale-105"
+                          />
+                        )}
+                        <div className="absolute inset-0 bg-gradient-to-t from-[#1e1a17] via-[#1e1a17]/15 to-transparent" />
+                        <span className="absolute top-2.5 right-2.5 rounded-full bg-[#151210]/80 px-2 py-0.5 font-mono text-[11px] text-[#d6cec5] backdrop-blur-xs">
+                          {p.date.slice(0, 4)}
+                        </span>
+                      </div>
+                      <div className="px-4 pt-1 pb-3.5">
+                        <div className="truncate text-sm font-semibold text-[#f3efe9]">
+                          {p.name}
                         </div>
                         <div className="mt-0.5 truncate text-xs text-[#c6a36e]">
                           {p.commanders.join(' & ') || 'Commander'}
