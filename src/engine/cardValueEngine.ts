@@ -32,6 +32,8 @@ export interface EngineCardInput {
   lowest_usd: number;
   game_changer?: boolean;
   image_url?: string;
+  highres_image_url?: string;
+  back_highres_image_url?: string;
   set_name?: string;
 }
 

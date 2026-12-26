@@ -43,6 +43,19 @@ function normalizeScryfallCard(raw: any): EngineCardInput {
     raw.image_uris?.small ||
     '';
 
+  const highres_image_url =
+    raw.image_uris?.png ||
+    raw.image_uris?.large ||
+    raw.card_faces?.[0]?.image_uris?.png ||
+    raw.card_faces?.[0]?.image_uris?.large ||
+    image_url;
+
+  const back_highres_image_url =
+    raw.card_faces?.[1]?.image_uris?.png ||
+    raw.card_faces?.[1]?.image_uris?.large ||
+    raw.card_faces?.[1]?.image_uris?.normal ||
+    undefined;
+
   const oracle_text =
     raw.oracle_text ||
     (Array.isArray(raw.card_faces)
@@ -71,6 +84,8 @@ function normalizeScryfallCard(raw: any): EngineCardInput {
     lowest_usd: parseFloat(usdRaw) || 0,
     game_changer: Boolean(raw.game_changer),
     image_url,
+    highres_image_url,
+    back_highres_image_url,
     set_name: raw.set_name || '',
   };
 }

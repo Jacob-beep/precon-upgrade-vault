@@ -1,1 +1,1 @@
-{"root":["./src/app.tsx","./src/main.tsx","./src/vite-env.d.ts","./src/engine/cardvalueengine.ts","./src/services/cloudsyncservice.ts","./src/services/combodetector.ts","./src/services/scryfallclient.ts"],"version":"5.8.3"}
+{"root":["./src/app.tsx","./src/app.v1-backup.tsx","./src/main.tsx","./src/vite-env.d.ts","./src/engine/cardvalueengine.ts","./src/services/cloudsyncservice.ts","./src/services/combodetector.ts","./src/services/proxyprintservice.ts","./src/services/scryfallclient.ts"],"version":"5.8.3"}

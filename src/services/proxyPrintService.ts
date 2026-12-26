@@ -1,0 +1,276 @@
+/**
+ * proxyPrintService.ts
+ *
+ * Generates a print-ready High-Resolution Proxy Sheet (A4 / Letter compatible)
+ * using Scryfall's lossless 745x1040 PNG card images (`png` / `large`).
+ *
+ * - Exact standard Magic card dimensions: 63mm x 88mm (9 cards per A4 page in a 3x3 grid)
+ * - Optional subtle cut-lines / gap toggle and DFC back-face inclusion
+ * - Derives Scryfall PNG URL even for legacy cached cards whose `normal` JPG URL was stored earlier!
+ */
+
+import { EngineCardInput } from '../engine/cardValueEngine';
+
+export interface ProxyCardRequest {
+  card: EngineCardInput;
+  count: number;
+}
+
+/**
+ * Upgrades a Scryfall `/normal/` or `/large/` JPG URL to Scryfall's lossless `/png/` 745x1040 print image!
+ */
+export function getHighResScryfallPng(card: EngineCardInput): string {
+  if (card.highres_image_url) return card.highres_image_url;
+  const url = card.image_url || '';
+  if (url.includes('cards.scryfall.io/normal/')) {
+    return url
+      .replace('cards.scryfall.io/normal/', 'cards.scryfall.io/png/')
+      .replace(/\.jpg(\?.*)?$/, '.png$1');
+  }
+  return url;
+}
+
+/**
+ * Opens a dedicated, print-ready A4 Proxy Studio window with 3x3 63x88mm High-Res PNG cards
+ */
+export function openHighResProxyPrintWindow(
+  items: ProxyCardRequest[],
+  deckTitle: string,
+  includeBackFaces = true
+) {
+  const expandedImages: { name: string; src: string }[] = [];
+
+  for (const { card, count } of items) {
+    const frontSrc = getHighResScryfallPng(card);
+    if (!frontSrc) continue;
+    for (let i = 0; i < count; i++) {
+      expandedImages.push({ name: card.name, src: frontSrc });
+      if (includeBackFaces && card.back_highres_image_url) {
+        expandedImages.push({
+          name: `${card.name} (Bagside)`,
+          src: card.back_highres_image_url,
+        });
+      }
+    }
+  }
+
+  if (expandedImages.length === 0) {
+    alert('Ingen kortbilleder klar til proxy-print endnu.');
+    return;
+  }
+
+  // Group into pages of 9 cards (3x3 grid fits A4 210x297mm and Letter 215.9x279.4mm cleanly at 63x88mm -> 189x264mm)
+  const pages: { name: string; src: string }[][] = [];
+  for (let i = 0; i < expandedImages.length; i += 9) {
+    pages.push(expandedImages.slice(i, i + 9));
+  }
+
+  const win = window.open('', '_blank');
+  if (!win) {
+    alert('Tillad pop-up vinduer i din browser for at åbne Proxy Print-arket.');
+    return;
+  }
+
+  const safeTitle = deckTitle.replace(/[<>&"]/g, '');
+
+  const html = `<!DOCTYPE html>
+<html lang="da">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>High-Res Proxies — ${safeTitle}</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: #181513;
+      color: #e7e2dc;
+      font-family: system-ui, -apple-system, sans-serif;
+    }
+    .toolbar {
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 14px 24px;
+      background: #211d1a;
+      border-bottom: 1px solid #332c27;
+    }
+    .toolbar h1 { font-size: 15px; font-weight: 600; color: #f3efe9; }
+    .toolbar p { font-size: 12px; color: #a89e93; margin-top: 2px; }
+    .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; font-size: 12px; }
+    .btn {
+      background: #c6a36e;
+      color: #181513;
+      border: none;
+      padding: 8px 16px;
+      border-radius: 8px;
+      font-weight: 700;
+      font-size: 13px;
+      cursor: pointer;
+    }
+    .btn:hover { filter: brightness(1.08); }
+    select, label { color: #d6cec5; font-size: 12px; }
+    select {
+      background: #161311;
+      border: 1px solid #3a322c;
+      border-radius: 6px;
+      padding: 5px 8px;
+    }
+
+    .sheets-wrap {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 24px;
+      padding: 24px 12px 48px;
+    }
+    .sheet {
+      width: 210mm;
+      min-height: 297mm;
+      background: #ffffff;
+      padding: 12mm 10mm;
+      box-shadow: 0 12px 36px rgba(0,0,0,0.45);
+      display: flex;
+      align-items: flex-start;
+      justify-content: center;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(3, var(--card-w, 63mm));
+      grid-auto-rows: var(--card-h, 88mm);
+      gap: var(--card-gap, 0.4mm);
+      background: #ffffff;
+    }
+    .cell {
+      width: var(--card-w, 63mm);
+      height: var(--card-h, 88mm);
+      position: relative;
+      overflow: hidden;
+      outline: 0.2mm dashed #cbd5e1;
+      background: #000;
+    }
+    .cell img {
+      width: 100%;
+      height: 100%;
+      object-fit: fill;
+      display: block;
+      image-rendering: high-quality;
+    }
+
+    @media (max-width: 820px) {
+      .sheet {
+        width: 100%;
+        min-height: auto;
+        padding: 12px;
+      }
+      .grid {
+        width: 100%;
+        grid-template-columns: repeat(3, 1fr);
+        grid-auto-rows: auto;
+      }
+      .cell {
+        width: 100%;
+        height: auto;
+        aspect-ratio: 63 / 88;
+      }
+    }
+
+    @page {
+      size: A4 portrait;
+      margin: 0;
+    }
+    @media print {
+      body { background: #ffffff; }
+      .toolbar { display: none !important; }
+      .sheets-wrap { padding: 0; gap: 0; }
+      .sheet {
+        width: 210mm;
+        height: 297mm;
+        min-height: 297mm;
+        padding: 14mm 10mm;
+        box-shadow: none;
+        page-break-after: always;
+        break-after: page;
+      }
+      .sheet:last-child {
+        page-break-after: auto;
+        break-after: auto;
+      }
+      .grid {
+        grid-template-columns: repeat(3, var(--card-w, 63mm)) !important;
+        grid-auto-rows: var(--card-h, 88mm) !important;
+      }
+      .cell {
+        width: var(--card-w, 63mm) !important;
+        height: var(--card-h, 88mm) !important;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="toolbar">
+    <div>
+      <h1>🖨️ High-Res Proxy Print — ${safeTitle}</h1>
+      <p>${expandedImages.length} kort (${pages.length} A4-side${pages.length > 1 ? 'r' : ''}) · Scryfall 745×1040 PNG · Husk at sætte printer-skalering til <strong>100% (Faktisk størrelse)</strong>!</p>
+    </div>
+    <div class="controls">
+      <label>
+        Størrelse:
+        <select id="sizePreset" onchange="applyPreset()">
+          <option value="63,88">63 × 88 mm (100% Ægte MTG)</option>
+          <option value="62,87">62 × 87 mm (Nem at skubbe foran kort i sleeve)</option>
+        </select>
+      </label>
+      <label>
+        Mellemrum:
+        <select id="gapPreset" onchange="applyPreset()">
+          <option value="0mm">0 mm (Kant-mod-kant, færrest klip)</option>
+          <option value="0.5mm" selected>0.5 mm (Tynd skærelinje)</option>
+          <option value="1.5mm">1.5 mm (Luft imellem)</option>
+        </select>
+      </label>
+      <button class="btn" onclick="window.print()">Udskriv / Gem som PDF</button>
+    </div>
+  </div>
+
+  <div class="sheets-wrap">
+    ${pages
+      .map(
+        (pageCards) => `
+      <div class="sheet">
+        <div class="grid">
+          ${pageCards
+            .map(
+              (c) => `
+            <div class="cell">
+              <img src="${c.src}" alt="${c.name.replace(/"/g, '')}" />
+            </div>`
+            )
+            .join('')}
+        </div>
+      </div>`
+      )
+      .join('')}
+  </div>
+
+  <script>
+    function applyPreset() {
+      const [w, h] = document.getElementById('sizePreset').value.split(',');
+      const gap = document.getElementById('gapPreset').value;
+      document.documentElement.style.setProperty('--card-w', w + 'mm');
+      document.documentElement.style.setProperty('--card-h', h + 'mm');
+      document.documentElement.style.setProperty('--card-gap', gap);
+    }
+    applyPreset();
+  </script>
+</body>
+</html>`;
+
+  win.document.open();
+  win.document.write(html);
+  win.document.close();
+}
