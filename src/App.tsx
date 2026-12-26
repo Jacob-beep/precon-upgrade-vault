@@ -205,6 +205,12 @@ export default function App() {
     'categories'
   );
   const [showStatsPanel, setShowStatsPanel] = useState(true);
+  const [fullDeckSort, setFullDeckSort] = useState<
+    'new' | 'points' | 'cmc' | 'name'
+  >('new');
+  const [fullDeckGroup, setFullDeckGroup] = useState<
+    'none' | 'type' | 'cmc' | 'origin'
+  >('type');
   const [fullDeckLoadProgress, setFullDeckLoadProgress] = useState<{
     loaded: number;
     total: number;
@@ -671,11 +677,31 @@ export default function App() {
       return a.name.localeCompare(b.name);
     });
 
+    const sortFn = (a: (typeof allCards)[number], b: (typeof allCards)[number]) => {
+      if (fullDeckSort === 'new') {
+        if (a.isUpgrade !== b.isUpgrade) return a.isUpgrade ? -1 : 1;
+        if (a.isCommander !== b.isCommander) return a.isCommander ? -1 : 1;
+        return a.name.localeCompare(b.name);
+      }
+      if (fullDeckSort === 'points') {
+        if (b.pointsCost !== a.pointsCost) return b.pointsCost - a.pointsCost;
+        return a.name.localeCompare(b.name);
+      }
+      if (fullDeckSort === 'cmc') {
+        const cmcA = a.card?.cmc ?? (a.category === 'Lands' ? 99 : 0);
+        const cmcB = b.card?.cmc ?? (b.category === 'Lands' ? 99 : 0);
+        if (cmcA !== cmcB) return cmcA - cmcB;
+        return a.name.localeCompare(b.name);
+      }
+      return a.name.localeCompare(b.name);
+    };
+
     const totalCount = allCards.reduce((acc, c) => acc + c.count, 0);
-    const visibleCards =
+    const visibleCards = (
       fullDeckScope === 'upgrades'
         ? allCards.filter((c) => c.isUpgrade)
-        : allCards;
+        : allCards
+    ).sort(sortFn);
 
     const CATEGORY_ORDER = [
       'Commander',
@@ -689,11 +715,55 @@ export default function App() {
       'Lands',
     ];
 
-    const groups = CATEGORY_ORDER.map((cat) => {
-      const items = visibleCards.filter((c) => c.category === cat);
-      const count = items.reduce((acc, c) => acc + c.count, 0);
-      return { category: cat, items, count };
-    }).filter((g) => g.items.length > 0);
+    const CMC_ORDER = ['0–1 Mana', '2 Mana', '3 Mana', '4 Mana', '5 Mana', '6+ Mana', 'Lands'];
+    const getCmcBucket = (c: (typeof allCards)[number]) => {
+      if (c.category === 'Lands') return 'Lands';
+      const cmc = Math.floor(c.card?.cmc ?? 0);
+      if (cmc <= 1) return '0–1 Mana';
+      if (cmc === 2) return '2 Mana';
+      if (cmc === 3) return '3 Mana';
+      if (cmc === 4) return '4 Mana';
+      if (cmc === 5) return '5 Mana';
+      return '6+ Mana';
+    };
+
+    const groups =
+      fullDeckGroup === 'none'
+        ? [
+            {
+              category: 'Alle kort',
+              items: visibleCards,
+              count: visibleCards.reduce((acc, c) => acc + c.count, 0),
+            },
+          ]
+        : fullDeckGroup === 'cmc'
+        ? CMC_ORDER.map((bucket) => {
+            const items = visibleCards.filter((c) => getCmcBucket(c) === bucket);
+            const count = items.reduce((acc, c) => acc + c.count, 0);
+            return { category: bucket, items, count };
+          }).filter((g) => g.items.length > 0)
+        : fullDeckGroup === 'origin'
+        ? [
+            {
+              category: 'Nye opgraderinger',
+              items: visibleCards.filter((c) => c.isUpgrade),
+              count: visibleCards
+                .filter((c) => c.isUpgrade)
+                .reduce((acc, c) => acc + c.count, 0),
+            },
+            {
+              category: 'Originale precon-kort',
+              items: visibleCards.filter((c) => !c.isUpgrade),
+              count: visibleCards
+                .filter((c) => !c.isUpgrade)
+                .reduce((acc, c) => acc + c.count, 0),
+            },
+          ].filter((g) => g.items.length > 0)
+        : CATEGORY_ORDER.map((cat) => {
+            const items = visibleCards.filter((c) => c.category === cat);
+            const count = items.reduce((acc, c) => acc + c.count, 0);
+            return { category: cat, items, count };
+          }).filter((g) => g.items.length > 0);
 
     // Broad type breakdown for Pie/Donut Chart
     const broadCounts = {
@@ -730,6 +800,8 @@ export default function App() {
     evaluatedCart,
     resolvedPreconCards,
     fullDeckScope,
+    fullDeckSort,
+    fullDeckGroup,
     engineConfig,
   ]);
 
@@ -2192,7 +2264,31 @@ export default function App() {
                   </button>
                 </div>
 
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <select
+                    value={fullDeckSort}
+                    onChange={(e) => setFullDeckSort(e.target.value as any)}
+                    aria-label="Sortér kort"
+                    className="rounded-lg border border-[#2c2622] bg-[#181513] px-2.5 py-1.5 text-xs font-medium text-[#d6cec5] outline-none hover:border-[#4a3e32] focus:border-[#c6a36e]"
+                  >
+                    <option value="new">Sortér: Nye først</option>
+                    <option value="points">Sortér: Point (højest)</option>
+                    <option value="cmc">Sortér: Mana (lavest)</option>
+                    <option value="name">Sortér: Navn (A–Å)</option>
+                  </select>
+
+                  <select
+                    value={fullDeckGroup}
+                    onChange={(e) => setFullDeckGroup(e.target.value as any)}
+                    aria-label="Gruppér kort"
+                    className="rounded-lg border border-[#2c2622] bg-[#181513] px-2.5 py-1.5 text-xs font-medium text-[#d6cec5] outline-none hover:border-[#4a3e32] focus:border-[#c6a36e]"
+                  >
+                    <option value="type">Gruppér: Korttype</option>
+                    <option value="cmc">Gruppér: Mana-kurve</option>
+                    <option value="origin">Gruppér: Nye vs. Precon</option>
+                    <option value="none">Gruppér: Ingen</option>
+                  </select>
+
                   <button
                     onClick={() => setShowStatsPanel(!showStatsPanel)}
                     className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 font-medium transition ${
@@ -2313,50 +2409,66 @@ export default function App() {
                 ))}
               </div>
             ) : (
-              <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4">
-                {assembledFullDeck.visibleCards.map((item) => (
-                  <div
-                    key={item.name}
-                    onClick={() => item.card && setInspectedCard(item.card)}
-                    className={`group relative flex cursor-pointer flex-col rounded-xl border p-2.5 transition-all duration-200 ease-out hover:z-10 hover:-translate-y-0.5 hover:scale-[1.04] hover:border-[#8c7048] hover:shadow-xl hover:shadow-black/60 ${
-                      item.isUpgrade
-                        ? 'border-[#8c7048] bg-[#241f1b]'
-                        : 'border-[#2a2420] bg-[#1e1a17]'
-                    }`}
-                  >
-                    <div className="mb-2 flex items-center justify-between gap-2 px-0.5">
-                      <span className="truncate text-sm font-semibold text-[#f3efe9]">
-                        {item.count > 1 ? `${item.count}× ` : ''}
-                        {item.name}
-                      </span>
-                      <span
-                        className={`shrink-0 rounded px-1.5 py-0.5 font-mono text-xs font-medium ${
-                          item.isUpgrade
-                            ? 'bg-[#c6a36e]/15 text-[#e7cba0]'
-                            : 'bg-[#2a2420] text-[#9c9186]'
-                        }`}
-                      >
-                        {item.isUpgrade
-                          ? `${item.pointsCost.toFixed(1)} pt`
-                          : '0 pt'}
-                      </span>
-                    </div>
-                    {item.card?.image_url || item.card?.highres_image_url ? (
-                      <img
-                        src={
-                          item.card.image_url ||
-                          getHighResScryfallPng(item.card)
-                        }
-                        alt={item.name}
-                        loading="lazy"
-                        decoding="async"
-                        className="aspect-[2.5/3.5] w-full rounded-[12px] object-contain"
-                      />
-                    ) : (
-                      <div className="flex aspect-[2.5/3.5] items-center justify-center rounded-lg bg-[#141210] p-2 text-center text-xs text-[#8c8278]">
-                        {item.name}
+              <div className="space-y-6">
+                {assembledFullDeck.groups.map((grp) => (
+                  <div key={grp.category} className="space-y-3">
+                    {fullDeckGroup !== 'none' && (
+                      <div className="flex items-center justify-between border-b border-[#2a2420] pb-1.5">
+                        <h3 className="text-xs font-semibold uppercase tracking-wider text-[#b5aa9e]">
+                          {grp.category}
+                        </h3>
+                        <span className="font-mono text-xs text-[#786e65]">
+                          {grp.count} kort
+                        </span>
                       </div>
                     )}
+                    <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4">
+                      {grp.items.map((item) => (
+                        <div
+                          key={item.name}
+                          onClick={() => item.card && setInspectedCard(item.card)}
+                          className={`group relative flex cursor-pointer flex-col rounded-xl border p-2.5 transition-all duration-200 ease-out hover:z-10 hover:-translate-y-0.5 hover:scale-[1.04] hover:border-[#8c7048] hover:shadow-xl hover:shadow-black/60 ${
+                            item.isUpgrade
+                              ? 'border-[#8c7048] bg-[#241f1b]'
+                              : 'border-[#2a2420] bg-[#1e1a17]'
+                          }`}
+                        >
+                          <div className="mb-2 flex items-center justify-between gap-2 px-0.5">
+                            <span className="truncate text-sm font-semibold text-[#f3efe9]">
+                              {item.count > 1 ? `${item.count}× ` : ''}
+                              {item.name}
+                            </span>
+                            <span
+                              className={`shrink-0 rounded px-1.5 py-0.5 font-mono text-xs font-medium ${
+                                item.isUpgrade
+                                  ? 'bg-[#c6a36e]/15 text-[#e7cba0]'
+                                  : 'bg-[#2a2420] text-[#9c9186]'
+                              }`}
+                            >
+                              {item.isUpgrade
+                                ? `${item.pointsCost.toFixed(1)} pt`
+                                : '0 pt'}
+                            </span>
+                          </div>
+                          {item.card?.image_url || item.card?.highres_image_url ? (
+                            <img
+                              src={
+                                item.card.image_url ||
+                                getHighResScryfallPng(item.card)
+                              }
+                              alt={item.name}
+                              loading="lazy"
+                              decoding="async"
+                              className="aspect-[2.5/3.5] w-full rounded-[12px] object-contain"
+                            />
+                          ) : (
+                            <div className="flex aspect-[2.5/3.5] items-center justify-center rounded-lg bg-[#141210] p-2 text-center text-xs text-[#8c8278]">
+                              {item.name}
+                            </div>
+                          )}
+                        </div>
+                      ))}
+                    </div>
                   </div>
                 ))}
               </div>
