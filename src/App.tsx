@@ -2313,53 +2313,50 @@ export default function App() {
                 ))}
               </div>
             ) : (
-              <div className="grid grid-cols-2 gap-3.5 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
+              <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4">
                 {assembledFullDeck.visibleCards.map((item) => (
                   <div
                     key={item.name}
                     onClick={() => item.card && setInspectedCard(item.card)}
-                    className={`cursor-pointer rounded-xl border p-2 transition ${
+                    className={`group flex cursor-pointer flex-col rounded-xl border p-2.5 transition hover:border-[#6e5a40] ${
                       item.isUpgrade
                         ? 'border-[#8c7048] bg-[#241f1b]'
                         : 'border-[#2a2420] bg-[#1e1a17]'
                     }`}
                   >
+                    <div className="mb-2 flex items-center justify-between gap-2 px-0.5">
+                      <span className="truncate text-sm font-semibold text-[#f3efe9]">
+                        {item.count > 1 ? `${item.count}× ` : ''}
+                        {item.name}
+                      </span>
+                      <span
+                        className={`shrink-0 rounded px-1.5 py-0.5 font-mono text-xs font-medium ${
+                          item.isUpgrade
+                            ? 'bg-[#c6a36e]/15 text-[#e7cba0]'
+                            : 'bg-[#2a2420] text-[#9c9186]'
+                        }`}
+                      >
+                        {item.isUpgrade
+                          ? `${item.pointsCost.toFixed(1)} pt`
+                          : '0 pt'}
+                      </span>
+                    </div>
                     {item.card?.image_url || item.card?.highres_image_url ? (
                       <img
-                        src={getHighResScryfallPng(item.card)}
-                        onError={(e) => {
-                          if (
-                            item.card?.image_url &&
-                            e.currentTarget.src !== item.card.image_url
-                          ) {
-                            e.currentTarget.src = item.card.image_url;
-                          }
-                        }}
+                        src={
+                          item.card.image_url ||
+                          getHighResScryfallPng(item.card)
+                        }
                         alt={item.name}
                         loading="lazy"
                         decoding="async"
-                        className="aspect-[2.5/3.5] w-full rounded-[11px] object-cover"
+                        className="aspect-[2.5/3.5] w-full rounded-[12px] object-contain"
                       />
                     ) : (
                       <div className="flex aspect-[2.5/3.5] items-center justify-center rounded-lg bg-[#141210] p-2 text-center text-xs text-[#8c8278]">
                         {item.name}
                       </div>
                     )}
-                    <div className="mt-1.5 flex items-center justify-between px-0.5 text-[11px]">
-                      <span className="truncate text-[#e7e2dc]">
-                        {item.count > 1 ? `${item.count}× ` : ''}
-                        {item.name}
-                      </span>
-                      <span
-                        className={`ml-1 shrink-0 font-mono ${
-                          item.isUpgrade ? 'text-[#e7cba0]' : 'text-[#786e65]'
-                        }`}
-                      >
-                        {item.isUpgrade
-                          ? `${item.pointsCost.toFixed(1)}`
-                          : '0'}
-                      </span>
-                    </div>
                   </div>
                 ))}
               </div>
