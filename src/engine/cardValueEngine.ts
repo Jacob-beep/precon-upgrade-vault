@@ -759,6 +759,7 @@ export interface FullDeckEngineSummary {
   totalImpact: number;
   efficiency: number;
   avgCmc: number;
+  totalManaValue: number;
   tippingPoint: number;
   gameChangerCount: number;
   permanentFastManaCount: number;
@@ -774,6 +775,7 @@ export function evaluateFullDeck(
       score: 0,
       totalImpact: 0,
       efficiency: 0,
+      totalManaValue: 0,
       avgCmc: 0,
       tippingPoint: 0,
       gameChangerCount: 0,
@@ -842,6 +844,7 @@ export function evaluateFullDeck(
     totalImpact: Math.round(totalImpact * 10) / 10,
     efficiency: Math.round(effRaw * 1000) / 100,
     avgCmc,
+    totalManaValue: Math.round(nonLandCmcSum),
     tippingPoint,
     gameChangerCount,
     permanentFastManaCount,

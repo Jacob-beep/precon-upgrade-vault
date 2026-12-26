@@ -4092,6 +4092,31 @@ function DeckImpactStatsCard({
                 <strong>{beforeAfter.after.avgCmc.toFixed(2)}</strong>
               </span>
             </div>
+            <div className="flex items-baseline justify-between">
+              <span className="text-[#9c9186]">Total Mana Value:</span>
+              <span className="font-mono text-[#d6cec5]">
+                {beforeAfter.before.totalManaValue} →{' '}
+                <strong>{beforeAfter.after.totalManaValue}</strong>{' '}
+                <span
+                  className={
+                    beforeAfter.after.totalManaValue <=
+                    beforeAfter.before.totalManaValue
+                      ? 'text-[#b7cfa3]'
+                      : 'text-[#d6a99e]'
+                  }
+                >
+                  (
+                  {beforeAfter.after.totalManaValue -
+                    beforeAfter.before.totalManaValue >=
+                  0
+                    ? '+'
+                    : ''}
+                  {beforeAfter.after.totalManaValue -
+                    beforeAfter.before.totalManaValue}
+                  )
+                </span>
+              </span>
+            </div>
           </>
         ) : (
           <p className="text-[11px] text-[#8c8278]">
