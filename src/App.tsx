@@ -2324,12 +2324,21 @@ export default function App() {
                         : 'border-[#2a2420] bg-[#1e1a17]'
                     }`}
                   >
-                    {item.card?.image_url ? (
+                    {item.card?.image_url || item.card?.highres_image_url ? (
                       <img
-                        src={item.card.image_url}
+                        src={getHighResScryfallPng(item.card)}
+                        onError={(e) => {
+                          if (
+                            item.card?.image_url &&
+                            e.currentTarget.src !== item.card.image_url
+                          ) {
+                            e.currentTarget.src = item.card.image_url;
+                          }
+                        }}
                         alt={item.name}
                         loading="lazy"
-                        className="aspect-[2.5/3.5] w-full rounded-lg object-cover"
+                        decoding="async"
+                        className="aspect-[2.5/3.5] w-full rounded-[11px] object-cover"
                       />
                     ) : (
                       <div className="flex aspect-[2.5/3.5] items-center justify-center rounded-lg bg-[#141210] p-2 text-center text-xs text-[#8c8278]">
