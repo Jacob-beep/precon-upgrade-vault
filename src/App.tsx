@@ -108,9 +108,16 @@ const QUICK_SEARCH_PRESETS = [
 const STORAGE_KEY = 'precon_upgrade_vault_state_v2';
 const SAVED_BUILDS_KEY = 'precon_upgrade_vault_saved_builds_v1';
 
+function stripStalePointsSuffix(title: string): string {
+  return (title || '').replace(/\s*\(\d+(?:\.\d+)?\s*\/\s*\d+\s*pt\)\s*$/i, '').trim();
+}
+
 export default function App() {
   // Always start calmly at Step 1 ("1. Vælg Deck"), unless opening a shared link!
   const [step, setStep] = useState<'decks' | 'build' | 'full'>('decks');
+
+  // Track if we are strictly VIEWING a friend's league deck (read-only!)
+  const [viewingFriendOwner, setViewingFriendOwner] = useState<string | null>(null);
 
   // Saved Decks & Player Login
   const [savedBuilds, setSavedBuilds] = useState<SavedDeckBuild[]>([]);
@@ -385,8 +392,9 @@ export default function App() {
     }
   }, []);
 
-  // Persist working state
+  // Persist working state (NEVER persist a friend's read-only deck as our own working session!)
   useEffect(() => {
+    if (viewingFriendOwner) return;
     try {
       localStorage.setItem(
         STORAGE_KEY,
@@ -408,6 +416,7 @@ export default function App() {
       // ignore
     }
   }, [
+    viewingFriendOwner,
     budgetLimit,
     maxSwapsLimit,
     selectedPreconTitle,
@@ -823,6 +832,7 @@ export default function App() {
       if (prev) prev.count += c.count;
       else merged.set(key, { name: c.name, count: c.count, isCommander: false });
     }
+    setViewingFriendOwner(null);
     setActiveBuildId(null);
     setSaveModalName('');
     setBasePreconEntries(Array.from(merged.values()));
@@ -872,11 +882,12 @@ export default function App() {
   }
 
   function handleSaveBuild(asNew = false, customName?: string) {
+    if (viewingFriendOwner) return; // Read-only friend deck cannot be saved directly
     const fallbackName =
       selectedPreconTitle !== 'Ingen precon valgt endnu'
-        ? `${selectedPreconTitle} (${totalPointsUsed.toFixed(0)}/${budgetLimit} pt)`
+        ? selectedPreconTitle
         : `Upgrade Deck #${savedBuilds.length + 1}`;
-    const finalName = (customName ?? saveModalName).trim() || fallbackName;
+    const finalName = stripStalePointsSuffix((customName ?? saveModalName).trim()) || fallbackName;
 
     const existingIdx =
       !asNew && activeBuildId
@@ -922,6 +933,58 @@ export default function App() {
     }
   }
 
+  function restoreOwnWorkingSessionFromStorage() {
+    setViewingFriendOwner(null);
+    try {
+      const saved = localStorage.getItem(STORAGE_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        setBudgetLimit(parsed.budgetLimit || 60);
+        setMaxSwapsLimit(parsed.maxSwapsLimit || 0);
+        setSelectedPreconTitle(parsed.selectedPreconTitle || 'Ingen precon valgt endnu');
+        setSelectedPreconSet(parsed.selectedPreconSet || '0 pt base');
+        setBasePreconEntries(Array.isArray(parsed.basePreconEntries) ? parsed.basePreconEntries : []);
+        setCart(Array.isArray(parsed.cart) ? parsed.cart : []);
+        setCuts(parsed.cuts || {});
+        setActiveBuildId(parsed.activeBuildId || null);
+        setSaveModalName(parsed.saveModalName || '');
+        setResolvedPreconCards(new Map());
+        return;
+      }
+    } catch {
+      // ignore
+    }
+    setBasePreconEntries([]);
+    setSelectedPreconTitle('Ingen precon valgt endnu');
+    setSelectedPreconSet('0 pt base');
+    setCart([]);
+    setCuts({});
+    setActiveBuildId(null);
+    setSaveModalName('');
+  }
+
+  function handleNavigateToStep(nextStep: 'decks' | 'build' | 'full') {
+    if (viewingFriendOwner && nextStep === 'decks') {
+      restoreOwnWorkingSessionFromStorage();
+      setStep('decks');
+      return;
+    }
+    if (viewingFriendOwner && nextStep === 'build') {
+      // Block accidental edit tab when viewing friend's deck!
+      return;
+    }
+    setStep(nextStep);
+  }
+
+  function handleCloneFriendDeckToMine() {
+    const owner = viewingFriendOwner || 'liga';
+    setViewingFriendOwner(null);
+    setActiveBuildId(null);
+    setSaveModalName(`${stripStalePointsSuffix(saveModalName || selectedPreconTitle)} (Kopi fra ${owner})`);
+    setStep('build');
+    notify('Oprettede din egen kopi — du kan nu frit tilpasse og gemme den!');
+  }
+
   function handleLoadSavedBuild(
     build: SavedDeckBuild,
     targetStep: 'build' | 'full' = 'build',
@@ -930,14 +993,12 @@ export default function App() {
     const isMine =
       !isForeignLeagueDeck &&
       (!build.player ||
-        !userSession ||
-        build.player.toLowerCase() === userSession.username.toLowerCase());
+        (Boolean(userSession) &&
+          build.player.toLowerCase() === userSession!.username.toLowerCase()));
 
-    // Never attach a friend's deck ID as our active overwrite target!
+    setViewingFriendOwner(isMine ? null : build.player || 'Kammerat');
     setActiveBuildId(isMine ? build.id : null);
-    setSaveModalName(
-      isMine ? build.name : `${build.name} (Kopi fra ${build.player || 'liga'})`
-    );
+    setSaveModalName(stripStalePointsSuffix(build.name));
     setSavePlayerName(userSession?.username || '');
     setBudgetLimit(build.budgetLimit);
     setMaxSwapsLimit(build.maxSwapsLimit || 0);
@@ -948,12 +1009,7 @@ export default function App() {
     setCuts(build.cuts || {});
     setEngineConfig({ ...DEFAULT_ENGINE_CONFIG, ...(build.engineConfig || {}) });
     setResolvedPreconCards(new Map());
-    setStep(targetStep);
-    if (!isMine) {
-      notify(
-        `Viser ${build.player || 'kammerats'} deck (skrivebeskyttet — ændringer rører ikke originalen)`
-      );
-    }
+    setStep(isMine ? targetStep : 'full');
   }
 
   function handleDeleteSavedBuild(id: string) {
@@ -1392,7 +1448,7 @@ export default function App() {
           {/* Brand + Active Deck */}
           <div className="flex min-w-0 items-center gap-2.5">
             <button
-              onClick={() => setStep('decks')}
+              onClick={() => handleNavigateToStep('decks')}
               className="text-sm font-semibold tracking-tight text-[#f3efe9] hover:text-[#e7cba0]"
             >
               Precon Vault
@@ -1401,7 +1457,9 @@ export default function App() {
               <>
                 <span className="text-[#4a4039]">/</span>
                 <span className="max-w-[160px] truncate text-xs text-[#b5aa9e] sm:max-w-[240px]">
-                  {saveModalName || selectedPreconTitle}
+                  {viewingFriendOwner
+                    ? `${viewingFriendOwner}: ${stripStalePointsSuffix(saveModalName || selectedPreconTitle)}`
+                    : stripStalePointsSuffix(saveModalName || selectedPreconTitle)}
                 </span>
               </>
             )}
@@ -1409,19 +1467,28 @@ export default function App() {
 
           {/* 3 Calm Steps Navigation */}
           <nav className="order-3 flex w-full items-center justify-center gap-1 rounded-lg border border-[#2c2622] bg-[#151210] p-1 text-xs sm:order-2 sm:w-auto">
-            {[
-              { id: 'decks', label: '1. Vælg Deck' },
-              { id: 'build', label: '2. Opgradér' },
-              {
-                id: 'full',
-                label: `3. Færdigt Deck${
-                  currentDeckCount > 0 ? ` (${currentDeckCount})` : ''
-                }`,
-              },
-            ].map((t) => (
+            {(viewingFriendOwner
+              ? [
+                  { id: 'decks', label: '← Tilbage til Decks' },
+                  {
+                    id: 'full',
+                    label: `${viewingFriendOwner}s Deck (${currentDeckCount})`,
+                  },
+                ]
+              : [
+                  { id: 'decks', label: '1. Vælg Deck' },
+                  { id: 'build', label: '2. Opgradér' },
+                  {
+                    id: 'full',
+                    label: `3. Færdigt Deck${
+                      currentDeckCount > 0 ? ` (${currentDeckCount})` : ''
+                    }`,
+                  },
+                ]
+            ).map((t) => (
               <button
                 key={t.id}
-                onClick={() => setStep(t.id as any)}
+                onClick={() => handleNavigateToStep(t.id as any)}
                 className={`flex-1 rounded-md px-3 py-1.5 font-medium whitespace-nowrap transition sm:flex-initial sm:px-4 ${
                   step === t.id
                     ? 'bg-[#2e2722] text-[#f3efe9] shadow-xs'
@@ -1433,17 +1500,18 @@ export default function App() {
             ))}
           </nav>
 
-          {/* Quiet Right Actions: Save, Login, Gear */}
+          {/* Quiet Right Actions: Save (hidden when viewing friend's deck!), Login, Gear */}
           <div className="order-2 flex items-center gap-2 text-xs sm:order-3">
-            {(basePreconEntries.length > 0 || cart.length > 0) && (
-              <button
-                onClick={() => handleSaveBuild(false)}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-[#3a322c] bg-[#26201c] px-2.5 py-1.5 font-medium text-[#e7cba0] hover:bg-[#302823]"
-              >
-                <Save className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">Gem</span>
-              </button>
-            )}
+            {!viewingFriendOwner &&
+              (basePreconEntries.length > 0 || cart.length > 0) && (
+                <button
+                  onClick={() => handleSaveBuild(false)}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#3a322c] bg-[#26201c] px-2.5 py-1.5 font-medium text-[#e7cba0] hover:bg-[#302823]"
+                >
+                  <Save className="h-3.5 w-3.5" />
+                  <span className="hidden sm:inline">Gem</span>
+                </button>
+              )}
 
             {userSession ? (
               <div className="inline-flex items-center gap-1.5 rounded-lg border border-[#332c26] bg-[#221d1a] px-2.5 py-1.5 text-[#d6cec5]">
@@ -1559,34 +1627,46 @@ export default function App() {
            ========================================================= */}
         {step === 'decks' && (
           <div className="space-y-8">
-            {/* Active Working Session Resume Banner (if user already has an unsaved/active deck loaded) */}
-            {(basePreconEntries.length > 0 || cart.length > 0) && (
-              <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-[#463a2e] bg-[#221d19] p-4">
-                <div>
-                  <div className="text-xs text-[#9c9186]">Igangværende deck</div>
-                  <div className="mt-0.5 text-sm font-semibold text-[#f3efe9]">
-                    {saveModalName || selectedPreconTitle}
+            {/* Active Working Session Resume Banner (ONLY shown for your OWN deck, never a friend's!) */}
+            {!viewingFriendOwner &&
+              !saveModalName.includes('(Kopi fra ') &&
+              (basePreconEntries.length > 0 || cart.length > 0) && (
+                <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-[#463a2e] bg-[#221d19] p-4">
+                  <div>
+                    <div className="text-xs text-[#9c9186]">Dit igangværende deck</div>
+                    <div className="mt-0.5 text-sm font-semibold text-[#f3efe9]">
+                      {stripStalePointsSuffix(saveModalName || selectedPreconTitle)}
+                    </div>
+                    <div className="mt-0.5 text-xs text-[#b5aa9e]">
+                      {totalPointsUsed.toFixed(1)} / {budgetLimit} pt · +{totalCardsAdded} nye kort · {currentDeckCount} kort i alt
+                    </div>
                   </div>
-                  <div className="mt-0.5 text-xs text-[#b5aa9e]">
-                    {totalPointsUsed.toFixed(1)} / {budgetLimit} pt · +{totalCardsAdded} nye kort · {currentDeckCount} kort i alt
+                  <div className="flex items-center gap-2">
+                    <button
+                      onClick={() => setStep('build')}
+                      className="rounded-lg bg-[#c6a36e] px-4 py-2 text-xs font-semibold text-[#181513] hover:bg-[#d4b37f]"
+                    >
+                      Fortsæt opgradering →
+                    </button>
+                    <button
+                      onClick={() => setStep('full')}
+                      className="rounded-lg border border-[#3a322c] bg-[#1a1614] px-3.5 py-2 text-xs font-medium text-[#d6cec5] hover:border-[#4f443b]"
+                    >
+                      Se færdigt deck
+                    </button>
+                    <button
+                      onClick={() => {
+                        localStorage.removeItem(STORAGE_KEY);
+                        restoreOwnWorkingSessionFromStorage();
+                      }}
+                      title="Luk kladde"
+                      className="rounded-lg p-2 text-[#8c8278] hover:text-[#e7e2dc]"
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
                   </div>
                 </div>
-                <div className="flex items-center gap-2">
-                  <button
-                    onClick={() => setStep('build')}
-                    className="rounded-lg bg-[#c6a36e] px-4 py-2 text-xs font-semibold text-[#181513] hover:bg-[#d4b37f]"
-                  >
-                    Fortsæt opgradering →
-                  </button>
-                  <button
-                    onClick={() => setStep('full')}
-                    className="rounded-lg border border-[#3a322c] bg-[#1a1614] px-3.5 py-2 text-xs font-medium text-[#d6cec5] hover:border-[#4f443b]"
-                  >
-                    Se færdigt deck
-                  </button>
-                </div>
-              </div>
-            )}
+              )}
 
             {/* Saved Decks Section */}
             <section className="space-y-3">
@@ -1623,7 +1703,7 @@ export default function App() {
                         <div>
                           <div className="flex items-start justify-between gap-2">
                             <h3 className="truncate text-sm font-semibold text-[#f3efe9]">
-                              {b.name}
+                              {stripStalePointsSuffix(b.name)}
                             </h3>
                             <span className="shrink-0 rounded-md bg-[#2a231e] px-2 py-0.5 font-mono text-xs text-[#e7cba0]">
                               {(b.pointsUsedSnapshot ?? 0).toFixed(1)} / {b.budgetLimit} pt
@@ -1683,7 +1763,7 @@ export default function App() {
                       <div className="flex items-start justify-between gap-2">
                         <div className="min-w-0">
                           <div className="truncate text-sm font-semibold text-[#e7e2dc]">
-                            {b.name}
+                            {stripStalePointsSuffix(b.name)}
                           </div>
                           <div className="text-xs text-[#c6a36e]">
                             {b.player || 'Spiller'}
@@ -1982,9 +2062,16 @@ export default function App() {
             <div className="flex flex-col gap-4 rounded-xl border border-[#2c2622] bg-[#1e1a17] p-4 sm:p-5">
               <div className="flex flex-wrap items-start justify-between gap-4">
                 <div>
-                  <h2 className="text-base font-semibold text-[#f3efe9] sm:text-lg">
-                    {saveModalName || selectedPreconTitle}
-                  </h2>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h2 className="text-base font-semibold text-[#f3efe9] sm:text-lg">
+                      {stripStalePointsSuffix(saveModalName || selectedPreconTitle)}
+                    </h2>
+                    {viewingFriendOwner && (
+                      <span className="rounded-md border border-[#4a3e32] bg-[#26201b] px-2 py-0.5 text-[11px] font-medium text-[#e7cba0]">
+                        Skrivebeskyttet · {viewingFriendOwner}s deck
+                      </span>
+                    )}
+                  </div>
                   <p className="mt-0.5 text-xs text-[#9c9186]">
                     {assembledFullDeck.totalCount} kort i alt · {totalCardsAdded} nye kort tilføjet ({totalPointsUsed.toFixed(1)} / {budgetLimit} pt) · {totalCardsCut} kort taget ud
                   </p>
@@ -1992,6 +2079,15 @@ export default function App() {
 
                 {/* Primary Export & High-Res Proxy Buttons */}
                 <div className="flex flex-wrap items-center gap-2 text-xs">
+                  {viewingFriendOwner && (
+                    <button
+                      onClick={handleCloneFriendDeckToMine}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-[#4a3e32] bg-[#26201c] px-3 py-2 font-medium text-[#e7cba0] hover:border-[#c6a36e]"
+                    >
+                      <FilePlus2 className="h-3.5 w-3.5" />
+                      Lav min egen kopi
+                    </button>
+                  )}
                   <button
                     onClick={() => handlePrintProxies(true)}
                     disabled={cart.length === 0}
