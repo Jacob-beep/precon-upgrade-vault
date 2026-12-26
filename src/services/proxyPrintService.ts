@@ -381,6 +381,12 @@ export function openHighResProxyPrintWindow(
       document.querySelectorAll('.token-cell').forEach((cell) => {
         cell.style.display = show ? '' : 'none';
       });
+      document.querySelectorAll('.sheet').forEach((sheet) => {
+        const anyVisible = Array.from(sheet.querySelectorAll('.cell')).some(
+          (c) => c.style.display !== 'none'
+        );
+        sheet.style.display = anyVisible ? '' : 'none';
+      });
     }
 
     let mpcCache = null;

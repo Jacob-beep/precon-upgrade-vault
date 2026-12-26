@@ -119,6 +119,14 @@ function stripStalePointsSuffix(title: string): string {
     .trim();
 }
 
+function sameCardName(a?: string, b?: string): boolean {
+  if (!a || !b) return false;
+  const na = a.toLowerCase().trim();
+  const nb = b.toLowerCase().trim();
+  if (na === nb) return true;
+  return na.split(' // ')[0].trim() === nb.split(' // ')[0].trim();
+}
+
 function getCommanderArtUrl(name?: string): string | null {
   if (!name) return null;
   const clean = name.split(' // ')[0].trim();
@@ -335,18 +343,11 @@ export default function App() {
   const [cart, setCart] = useState<CartItem[]>([]);
   const [cuts, setCuts] = useState<Record<string, number>>({});
 
-  // Step 2: Quiet Shop + Right/Mobile "Ind / Ud" Drawer + Progressive Disclosure Card Modal
-  const [shopQuery, setShopQuery] = useState('');
-  const [shopResults, setShopResults] = useState<EngineCardInput[]>([]);
-  const [isSearchingShop, setIsSearchingShop] = useState(false);
   const [shopError, setShopError] = useState<string | null>(null);
-  const [filterByCommanderColors, setFilterByCommanderColors] = useState(false);
+  const [filterByCommanderColors, setFilterByCommanderColors] = useState(true);
   const [inspectedCard, setInspectedCard] = useState<EngineCardInput | null>(null);
   const [showBackFaceInModal, setShowBackFaceInModal] = useState(false);
-
-  const [drawerTab, setDrawerTab] = useState<'in' | 'out' | 'precon'>('in');
-  const [cutSearchQuery, setCutSearchQuery] = useState('');
-  const [showMobileDrawer, setShowMobileDrawer] = useState(false);
+  const [showCutCardsPanel, setShowCutCardsPanel] = useState(false);
 
   // Live 2-Card Combos
   const [detectedCombos, setDetectedCombos] = useState<{
@@ -547,8 +548,10 @@ export default function App() {
               if (found) loadedCart.push({ card: found, count: Number(cnt) || 1 });
             }
             setCart(loadedCart);
-            setStep('full'); // Shared deck opens straight on Finished Deck overview!
+            setStep('full');
           });
+        } else {
+          setStep('full');
         }
         return;
       } catch {
@@ -629,14 +632,6 @@ export default function App() {
     saveModalName,
     savePlayerName,
   ]);
-
-  // Initial starter cards in Shop
-  useEffect(() => {
-    handleShopSearch(
-      '"Swords to Plowshares" OR "Arcane Signet" OR "Beast Within" OR "Counterspell" OR "Cultivate" OR "Night\'s Whisper" OR "Sol Ring" OR "Rhystic Study" OR "Cyclonic Rift"'
-    );
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
 
   // Instant client-side 2-card combo check
   useEffect(() => {
@@ -1030,25 +1025,6 @@ export default function App() {
   }, [basePreconEntries, resolvedPreconCards, cuts, cart, engineConfig]);
 
   // === ACTIONS ===
-  async function handleShopSearch(overrideQuery?: string) {
-    const q = (overrideQuery ?? shopQuery).trim();
-    if (!q) return;
-    setIsSearchingShop(true);
-    setShopError(null);
-    try {
-      const results = await searchScryfallCards(
-        q,
-        filterByCommanderColors && commanderColorIdentity.length > 0
-          ? commanderColorIdentity
-          : undefined
-      );
-      setShopResults(results);
-    } catch (err: any) {
-      setShopError(err.message || 'Kunne ikke søge i Scryfall');
-    } finally {
-      setIsSearchingShop(false);
-    }
-  }
 
   function addCardToCart(card: EngineCardInput, qty = 1) {
     setCart((prev) => {
@@ -1085,11 +1061,15 @@ export default function App() {
     }
   }
 
-  async function handleInlineDeckSearch(e?: React.FormEvent) {
+  async function handleInlineDeckSearch(
+    e?: React.FormEvent,
+    overrideQuery?: string
+  ) {
     if (e) e.preventDefault();
-    const q = inlineSearchQuery.trim();
+    const q = (overrideQuery ?? inlineSearchQuery).trim();
     if (!q) return;
     setIsInlineSearching(true);
+    setShopError(null);
     try {
       const results = await searchScryfallCards(
         q,
@@ -1097,8 +1077,9 @@ export default function App() {
           ? commanderColorIdentity
           : undefined
       );
-      setInlineSearchResults(results.slice(0, 6));
-    } catch {
+      setInlineSearchResults(results.slice(0, 18));
+    } catch (err: any) {
+      setShopError(err?.message || 'Kunne ikke søge i Scryfall');
       setInlineSearchResults([]);
     } finally {
       setIsInlineSearching(false);
@@ -1626,242 +1607,10 @@ export default function App() {
       .slice(0, 60);
   }, [precons, preconSearch]);
 
-  const filteredPreconCutCandidates = useMemo(() => {
-    const q = cutSearchQuery.trim().toLowerCase();
-    const list = basePreconEntries.filter((e) => !e.isCommander);
-    if (!q) return list;
-    return list.filter((e) => e.name.toLowerCase().includes(q));
-  }, [basePreconEntries, cutSearchQuery]);
-
   // Inspected card valuation for Progressive Disclosure Modal
   const inspectedValuation = useMemo(
     () => (inspectedCard ? evaluateCardValue(inspectedCard, engineConfig, false) : null),
     [inspectedCard, engineConfig]
-  );
-
-  // Reusable "Ind / Ud" Drawer content (rendered in right sidebar on desktop, and slide-up sheet on mobile)
-  const renderInOutDrawerContent = () => (
-    <div className="space-y-4">
-      {/* Three Quiet Tabs: Tilføjet / Taget ud / Precon */}
-      <div className="grid grid-cols-3 gap-1 rounded-lg bg-[#151210] p-1 text-[11px]">
-        <button
-          onClick={() => setDrawerTab('in')}
-          className={`rounded-md py-2 font-medium transition ${
-            drawerTab === 'in'
-              ? 'bg-[#2c2520] text-[#f3efe9]'
-              : 'text-[#8c8278] hover:text-[#d6cec5]'
-          }`}
-        >
-          Tilføjet ({totalCardsAdded})
-        </button>
-        <button
-          onClick={() => setDrawerTab('out')}
-          className={`rounded-md py-2 font-medium transition ${
-            drawerTab === 'out'
-              ? 'bg-[#2c2520] text-[#f3efe9]'
-              : 'text-[#8c8278] hover:text-[#d6cec5]'
-          }`}
-        >
-          Taget ud ({totalCardsCut})
-        </button>
-        <button
-          onClick={() => setDrawerTab('precon')}
-          className={`rounded-md py-2 font-medium transition ${
-            drawerTab === 'precon'
-              ? 'bg-[#2c2520] text-[#e7cba0]'
-              : 'text-[#8c8278] hover:text-[#d6cec5]'
-          }`}
-        >
-          Precon ({Math.max(0, basePreconEntries.reduce((s, e) => s + e.count, 0) - totalCardsCut)})
-        </button>
-      </div>
-
-      {/* Subtle Single-Line Notices (No loud colored boxes!) */}
-      {detectedCombos.newUpgradeCombos.length > 0 && (
-        <div className="rounded-lg border border-[#4a3b2c] bg-[#241d17] px-3 py-2 text-xs text-[#e7cba0]">
-          <div className="flex items-center justify-between font-medium">
-            <span>
-              2-korts combo ({detectedCombos.newUpgradeCombos.length})
-            </span>
-            {newComboSurcharge > 0 && (
-              <span className="font-mono">+{newComboSurcharge.toFixed(1)} pt</span>
-            )}
-          </div>
-          {detectedCombos.newUpgradeCombos.map((c) => (
-            <a
-              key={c.id}
-              href={c.spellbookUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="mt-1 flex items-center gap-1 text-[11px] text-[#b5aa9e] hover:text-[#f3efe9]"
-            >
-              <span className="truncate">{c.cards.join(' + ')}</span>
-              <ExternalLink className="h-3 w-3 shrink-0" />
-            </a>
-          ))}
-        </div>
-      )}
-
-      {drawerTab === 'in' ? (
-        <div className="max-h-[360px] space-y-1.5 overflow-y-auto pr-0.5 text-xs">
-          {evaluatedCart.length === 0 ? (
-            <div className="py-8 text-center text-xs text-[#786e65]">
-              Ingen nye kort tilføjet endnu.
-            </div>
-          ) : (
-            evaluatedCart.map(({ card, count, linePoints }) => (
-              <div
-                key={card.name}
-                className="flex items-center justify-between gap-2 rounded-lg border border-[#2a2420] bg-[#181513] px-3 py-2"
-              >
-                <button
-                  onClick={() => setInspectedCard(card)}
-                  className="min-w-0 flex-1 truncate text-left font-medium text-[#e7e2dc] hover:text-[#e7cba0]"
-                >
-                  {count > 1 ? `${count}× ` : ''}
-                  {card.name}
-                </button>
-                <span className="shrink-0 font-mono text-[#e7cba0]">
-                  {linePoints.toFixed(1)} pt
-                </span>
-                <div className="flex items-center gap-1">
-                  <button
-                    onClick={() => updateCartCount(card.name, -1)}
-                    className="rounded p-1 text-[#9c9186] hover:bg-[#2a2420] hover:text-[#f3efe9]"
-                    aria-label="Fjern"
-                  >
-                    <Minus className="h-3.5 w-3.5" />
-                  </button>
-                  {card.type_line.toLowerCase().includes('basic land') && (
-                    <button
-                      onClick={() => addCardToCart(card, 1)}
-                      className="rounded p-1 text-[#9c9186] hover:bg-[#2a2420] hover:text-[#f3efe9]"
-                      aria-label="Tilføj ekstra"
-                    >
-                      <Plus className="h-3.5 w-3.5" />
-                    </button>
-                  )}
-                </div>
-              </div>
-            ))
-          )}
-        </div>
-      ) : drawerTab === 'out' ? (
-        <div className="max-h-[360px] space-y-1.5 overflow-y-auto pr-0.5 text-xs">
-          {Object.entries(cuts).filter(([, n]) => (n as number) > 0).length === 0 ? (
-            <div className="py-8 text-center text-xs text-[#786e65]">
-              Ingen kort taget ud endnu. Brug fanen <strong className="text-[#c6a36e]">Precon</strong> til at vælge kort, der skal ud.
-            </div>
-          ) : (
-            Object.entries(cuts)
-              .filter(([, n]) => (n as number) > 0)
-              .sort(([a], [b]) => a.localeCompare(b))
-              .map(([name, cutQty]) => {
-                const entry = basePreconEntries.find((e) => e.name === name);
-                return (
-                  <div
-                    key={name}
-                    className="flex items-center justify-between gap-2 rounded-lg border border-[#573a32] bg-[#241917] px-3 py-2 text-[#d6a99e]"
-                  >
-                    <span className="truncate line-through">
-                      {cutQty > 1 ? `${cutQty}× ` : ''}
-                      {name}
-                    </span>
-                    <button
-                      onClick={() =>
-                        togglePreconCut(
-                          name,
-                          entry?.count || cutQty,
-                          Boolean(entry?.isCommander)
-                        )
-                      }
-                      className="shrink-0 rounded px-1.5 py-0.5 text-[11px] text-[#e7cba0] hover:bg-[#3a2520]"
-                    >
-                      Fortryd
-                    </button>
-                  </div>
-                );
-              })
-          )}
-        </div>
-      ) : (
-        <div className="space-y-2 text-xs">
-          {basePreconEntries.length === 0 ? (
-            <div className="py-6 text-center text-[#786e65]">
-              Vælg en Start-Precon på Trin 1 for at se de eksisterende kort.
-            </div>
-          ) : (
-            <>
-              <input
-                type="text"
-                value={cutSearchQuery}
-                onChange={(e) => setCutSearchQuery(e.target.value)}
-                placeholder="Søg i preconens kort..."
-                className="w-full rounded-lg border border-[#2f2924] bg-[#161311] px-3 py-2 text-xs text-[#e7e2dc] placeholder-[#786e65] focus:border-[#c6a36e] focus:outline-none"
-              />
-              <div className="max-h-[320px] space-y-1 overflow-y-auto pr-0.5">
-                {filteredPreconCutCandidates.map((entry) => {
-                  const cutQty = cuts[entry.name] || 0;
-                  const remaining = entry.count - cutQty;
-                  const cached =
-                    resolvedPreconCards.get(entry.name.toLowerCase()) ||
-                    getCachedCard(entry.name);
-                  return (
-                    <div
-                      key={entry.name}
-                      className={`flex items-center justify-between gap-2 rounded-lg border px-3 py-2 transition ${
-                        remaining <= 0
-                          ? 'border-[#573a32] bg-[#241917] text-[#a07a71]'
-                          : 'border-[#27221e] bg-[#181513] text-[#c7beb4] hover:border-[#38302a]'
-                      }`}
-                    >
-                      <button
-                        onClick={() => cached && setInspectedCard(cached)}
-                        className={`min-w-0 flex-1 truncate text-left ${
-                          remaining <= 0 ? 'line-through' : ''
-                        } ${cached ? 'cursor-pointer hover:text-[#e7cba0]' : 'cursor-default'}`}
-                      >
-                        {entry.count > 1 ? `${entry.count}× ` : ''}
-                        {entry.name}
-                      </button>
-                      <button
-                        onClick={() =>
-                          togglePreconCut(
-                            entry.name,
-                            entry.count,
-                            entry.isCommander
-                          )
-                        }
-                        className="shrink-0 rounded px-1.5 py-0.5 font-mono text-[11px] text-[#9c9186] hover:bg-[#2a2420] hover:text-[#f3efe9]"
-                      >
-                        {cutQty > 0 ? `-${cutQty} ud` : 'Tag ud'}
-                      </button>
-                    </div>
-                  );
-                })}
-              </div>
-            </>
-          )}
-        </div>
-      )}
-
-      {/* Footer inside Drawer */}
-      <div className="flex items-center justify-between border-t border-[#2c2622] pt-3 text-xs">
-        <span className="text-[#9c9186]">
-          +{totalCardsAdded} ind · -{totalCardsCut} ud
-        </span>
-        <button
-          onClick={() => {
-            setShowMobileDrawer(false);
-            setStep('full');
-          }}
-          className="inline-flex items-center gap-1 font-semibold text-[#e7cba0] hover:underline"
-        >
-          Færdigt deck ({currentDeckCount})
-          <ArrowRight className="h-3.5 w-3.5" />
-        </button>
-      </div>
-    </div>
   );
 
   return (
@@ -2074,13 +1823,7 @@ export default function App() {
                       onClick={() => setStep('full')}
                       className="rounded-lg bg-[#c6a36e] px-4 py-2 text-xs font-semibold text-[#181513] hover:bg-[#d4b37f]"
                     >
-                      Fortsæt opgradering →
-                    </button>
-                    <button
-                      onClick={() => setStep('full')}
-                      className="rounded-lg border border-[#3a322c] bg-[#1a1614] px-3.5 py-2 text-xs font-medium text-[#d6cec5] hover:border-[#4f443b]"
-                    >
-                      Se færdigt deck
+                      Åbn Mit Deck →
                     </button>
                     <button
                       onClick={() => {
@@ -2169,16 +1912,10 @@ export default function App() {
 
                         <div className="mt-4 flex items-center gap-2 border-t border-[#27221e] px-4 py-3">
                           <button
-                            onClick={() => handleLoadSavedBuild(b, 'build')}
+                            onClick={() => handleLoadSavedBuild(b, 'full')}
                             className="flex-1 rounded-lg bg-[#2c2520] py-1.5 text-xs font-medium text-[#f3efe9] hover:bg-[#382f29]"
                           >
-                            Opgradér
-                          </button>
-                          <button
-                            onClick={() => handleLoadSavedBuild(b, 'full')}
-                            className="flex-1 rounded-lg border border-[#332c26] py-1.5 text-xs font-medium text-[#b5aa9e] hover:text-[#f3efe9]"
-                          >
-                            Se 100 kort
+                            Åbn & opgradér
                           </button>
                           <button
                             onClick={() => handleDeleteSavedBuild(b.id)}
@@ -2367,309 +2104,9 @@ export default function App() {
         )}
 
         {/* =========================================================
-            STEP 2: OPGRADÉR (QUIET VISUAL SHOP + UNIFIED IN/OUT DRAWER)
+            MIT DECK: UNIFIED DECKBUILDER, STATS & HIGH-RES PROXIES
            ========================================================= */}
-        {step === 'build' && (
-          <div className="grid grid-cols-1 gap-7 lg:grid-cols-12">
-            {/* Left: Quiet Card Search & Clean 2/3-Col Card Grid */}
-            <div className="space-y-4 lg:col-span-8">
-              <div className="flex gap-2">
-                <div className="relative flex-1">
-                  <Search className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-[#786e65]" />
-                  <input
-                    type="text"
-                    value={shopQuery}
-                    onChange={(e) => setShopQuery(e.target.value)}
-                    onKeyDown={(e) => e.key === 'Enter' && handleShopSearch()}
-                    placeholder='Søg efter kort (f.eks. "Swords to Plowshares", "t:vampire", "o:draw")...'
-                    className="w-full rounded-xl border border-[#302924] bg-[#1e1a17] py-2.5 pr-3 pl-10 text-xs text-[#f3efe9] placeholder-[#786e65] focus:border-[#c6a36e] focus:outline-none sm:text-sm"
-                  />
-                </div>
-                <button
-                  onClick={() => handleShopSearch()}
-                  disabled={isSearchingShop}
-                  className="rounded-xl bg-[#c6a36e] px-4 py-2.5 text-xs font-semibold text-[#181513] transition hover:bg-[#d4b37f] disabled:opacity-50"
-                >
-                  {isSearchingShop ? '...' : 'Søg'}
-                </button>
-              </div>
-
-              {/* Quiet Single-Row Filter Chips */}
-              <div className="flex flex-wrap items-center gap-1.5 text-xs">
-                {QUICK_SEARCH_PRESETS.map((preset) => (
-                  <button
-                    key={preset.label}
-                    onClick={() => {
-                      setShopQuery(preset.query);
-                      handleShopSearch(preset.query);
-                    }}
-                    className="rounded-lg border border-[#2c2622] bg-[#1e1a17] px-2.5 py-1 text-[#a89e93] transition hover:border-[#453b33] hover:text-[#f3efe9]"
-                  >
-                    {preset.label}
-                  </button>
-                ))}
-
-                {commanderColorIdentity.length > 0 && (
-                  <label className="ml-auto inline-flex cursor-pointer items-center gap-1.5 text-xs text-[#a89e93]">
-                    <input
-                      type="checkbox"
-                      checked={filterByCommanderColors}
-                      onChange={(e) =>
-                        setFilterByCommanderColors(e.target.checked)
-                      }
-                      className="accent-[#c6a36e]"
-                    />
-                    Kun {commanderColorIdentity.join('')}
-                  </label>
-                )}
-              </div>
-
-              {shopError && (
-                <div className="rounded-xl border border-[#573a32] bg-[#241917] p-3 text-xs text-[#e09f94]">
-                  {shopError}
-                </div>
-              )}
-
-              {/* Search Results Panel (shown when user searches for new cards) */}
-              {shopResults.length > 0 && (
-                <div className="space-y-3 rounded-xl border border-[#3a322c] bg-[#1e1a17] p-4">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-semibold text-[#e7cba0]">
-                      Søgeresultater ({shopResults.length})
-                    </span>
-                    <button
-                      onClick={() => {
-                        setShopResults([]);
-                        setShopQuery('');
-                      }}
-                      className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs text-[#9c9186] hover:bg-[#2a2420] hover:text-[#f3efe9]"
-                    >
-                      <X className="h-3.5 w-3.5" />
-                      Luk søgning
-                    </button>
-                  </div>
-                  <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-                    {shopResults.map((card) => {
-                      const val = evaluateCardValue(card, engineConfig, false);
-                      const inPrecon =
-                        preconCountMap.get(card.name.toLowerCase()) ||
-                        preconCountMap.get(
-                          card.name.toLowerCase().split(' // ')[0].trim()
-                        ) ||
-                        0;
-                      const inCart =
-                        cart.find(
-                          (c) =>
-                            c.card.name.toLowerCase() === card.name.toLowerCase()
-                        )?.count || 0;
-
-                      return (
-                        <div
-                          key={card.id || card.name}
-                          onClick={() => setInspectedCard(card)}
-                          className={`group flex cursor-pointer flex-col justify-between rounded-xl border p-2.5 transition ${
-                            inCart > 0
-                              ? 'border-[#8c7048] bg-[#251f1b]'
-                              : 'border-[#2a2420] bg-[#181513] hover:border-[#423831]'
-                          }`}
-                        >
-                          <div className="relative">
-                            {card.image_url ? (
-                              <img
-                                src={card.image_url}
-                                alt={card.name}
-                                loading="lazy"
-                                className="aspect-[2.5/3.5] w-full rounded-lg object-cover"
-                              />
-                            ) : (
-                              <div className="flex aspect-[2.5/3.5] w-full items-center justify-center rounded-lg bg-[#141210] p-2 text-center text-xs text-[#8c8278]">
-                                {card.name}
-                              </div>
-                            )}
-
-                            <span className="absolute top-2 right-2 rounded-md bg-[#181513]/85 px-2 py-0.5 font-mono text-xs font-semibold text-[#f3efe9] backdrop-blur-xs">
-                              {inPrecon > 0 && !val.isBasicLand
-                                ? '0 pt'
-                                : `${val.points.toFixed(1)} pt`}
-                            </span>
-                          </div>
-
-                          <div className="mt-2.5 flex items-center justify-between gap-1.5 px-0.5">
-                            <span
-                              className="truncate text-xs font-medium text-[#e7e2dc]"
-                              title={card.name}
-                            >
-                              {card.name}
-                            </span>
-
-                            {inPrecon > 0 && !val.isBasicLand ? (
-                              <span className="shrink-0 text-[11px] text-[#786e65]">
-                                I precon
-                              </span>
-                            ) : inCart > 0 ? (
-                              <button
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  updateCartCount(card.name, -1);
-                                }}
-                                className="shrink-0 rounded-md bg-[#c6a36e] px-2.5 py-1 text-xs font-semibold text-[#181513]"
-                              >
-                                Tilføjet
-                              </button>
-                            ) : (
-                              <button
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  addCardToCart(card, 1);
-                                }}
-                                className="shrink-0 rounded-md bg-[#2c2520] px-2.5 py-1 text-xs font-medium text-[#e7e2dc] transition hover:bg-[#3a312a]"
-                              >
-                                + Tilføj
-                              </button>
-                            )}
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
-
-              {/* FULL DECK VIEW DIRECTLY ON STEP 2: Original Precon + Clearly Marked NEW Upgrades */}
-              <div className="space-y-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <h2 className="text-sm font-semibold text-[#f3efe9]">
-                      Dit deck ({assembledFullDeck.totalCount} kort)
-                    </h2>
-                    <p className="text-xs text-[#8c8278]">
-                      Nye tilføjelser er markeret med <span className="font-medium text-[#e7cba0]">NYT</span> i deres rigtige gruppe. Klik på et kort for stort billede.
-                    </p>
-                  </div>
-                  {fullDeckLoadProgress && (
-                    <span className="text-xs text-[#c6a36e]">
-                      Indlæser korttyper ({fullDeckLoadProgress.loaded}/{fullDeckLoadProgress.total})...
-                    </span>
-                  )}
-                </div>
-
-                {assembledFullDeck.groups.length === 0 ? (
-                  <div className="rounded-xl border border-dashed border-[#2f2924] p-8 text-center text-xs text-[#8c8278]">
-                    Vælg først et precon på Trin 1.
-                  </div>
-                ) : (
-                  <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-                    {assembledFullDeck.groups.map((grp) => (
-                      <div
-                        key={grp.category}
-                        className="rounded-xl border border-[#2a2420] bg-[#1e1a17] p-4"
-                      >
-                        <div className="flex items-center justify-between border-b border-[#27221e] pb-2">
-                          <h3 className="text-xs font-semibold uppercase tracking-wider text-[#a89e93]">
-                            {grp.category}
-                          </h3>
-                          <span className="font-mono text-xs text-[#786e65]">
-                            {grp.count}
-                          </span>
-                        </div>
-                        <ul className="mt-2.5 space-y-1 text-xs">
-                          {grp.items.map((item) => {
-                            const baseEntry = basePreconEntries.find(
-                              (e) =>
-                                e.name.toLowerCase() === item.name.toLowerCase()
-                            );
-                            return (
-                              <li
-                                key={item.name}
-                                onClick={() =>
-                                  item.card && setInspectedCard(item.card)
-                                }
-                                className={`flex cursor-pointer items-center justify-between gap-2 rounded-lg px-2 py-1.5 transition ${
-                                  item.isUpgrade
-                                    ? 'border border-[#8c7048]/70 bg-[#2a2219] text-[#f3efe9]'
-                                    : 'text-[#b5aa9e] hover:bg-[#26201c]'
-                                }`}
-                              >
-                                <span className="flex min-w-0 items-center gap-2 truncate">
-                                  <span className="font-mono text-[11px] text-[#786e65]">
-                                    {item.count}
-                                  </span>
-                                  <span className="truncate font-medium">
-                                    {item.name}
-                                  </span>
-                                  {item.isUpgrade && (
-                                    <span className="shrink-0 rounded bg-[#c6a36e] px-1.5 py-0.5 text-[9px] font-bold tracking-wide text-[#181513]">
-                                      NYT
-                                    </span>
-                                  )}
-                                </span>
-
-                                <span
-                                  className="flex shrink-0 items-center gap-1.5"
-                                  onClick={(e) => e.stopPropagation()}
-                                >
-                                  <span
-                                    className={`font-mono text-[11px] ${
-                                      item.isUpgrade
-                                        ? 'text-[#e7cba0]'
-                                        : 'text-[#6e655d]'
-                                    }`}
-                                  >
-                                    {item.isUpgrade
-                                      ? `${item.pointsCost.toFixed(1)} pt`
-                                      : '0 pt'}
-                                  </span>
-                                  {item.isUpgrade ? (
-                                    <button
-                                      onClick={() =>
-                                        updateCartCount(item.name, -1)
-                                      }
-                                      className="rounded border border-[#573a32] px-1.5 py-0.5 text-[10px] text-[#e09f94] hover:bg-[#3a2520]"
-                                    >
-                                      Fjern
-                                    </button>
-                                  ) : (
-                                    !item.isCommander &&
-                                    baseEntry && (
-                                      <button
-                                        onClick={() =>
-                                          togglePreconCut(
-                                            baseEntry.name,
-                                            baseEntry.count,
-                                            baseEntry.isCommander
-                                          )
-                                        }
-                                        className="rounded px-1.5 py-0.5 text-[10px] text-[#8c8278] hover:bg-[#2c2520] hover:text-[#e7e2dc]"
-                                      >
-                                        Tag ud
-                                      </button>
-                                    )
-                                  )}
-                                </span>
-                              </li>
-                            );
-                          })}
-                        </ul>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            </div>
-
-            {/* Right Sidebar on Desktop: Quiet Unified "Tilføjet / Taget ud" Drawer */}
-            <aside className="hidden lg:col-span-4 lg:block">
-              <div className="sticky top-28 rounded-xl border border-[#2c2622] bg-[#1e1a17] p-4">
-                {renderInOutDrawerContent()}
-              </div>
-            </aside>
-          </div>
-        )}
-
-        {/* =========================================================
-            STEP 3: FÆRDIGT DECK (100 KORT, IMPACT STATS & HIGH-RES PROXIES)
-           ========================================================= */}
-        {step === 'full' && (
+        {(step === 'full' || step === 'build') && (
           <div className="space-y-6">
             {/* Top Action & Scope Bar */}
             <div className="flex flex-col gap-4 rounded-xl border border-[#2c2622] bg-[#1e1a17] p-4 sm:p-5">
@@ -2757,7 +2194,7 @@ export default function App() {
 
               {/* Quiet Toolbar: Scope (Hele Decket vs Kun Nye Kort) + Stats Toggle + View Mode */}
               <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#27221e] pt-3.5 text-xs">
-                <div className="flex items-center gap-1 rounded-lg bg-[#151210] p-1">
+                <div className="flex flex-wrap items-center gap-1 rounded-lg bg-[#151210] p-1">
                   <button
                     onClick={() => setFullDeckScope('all')}
                     className={`rounded-md px-3 py-1.5 font-medium transition ${
@@ -2778,6 +2215,18 @@ export default function App() {
                   >
                     Kun nye kort ({totalCardsAdded})
                   </button>
+                  {totalCardsCut > 0 && (
+                    <button
+                      onClick={() => setShowCutCardsPanel(!showCutCardsPanel)}
+                      className={`rounded-md px-3 py-1.5 font-medium transition ${
+                        showCutCardsPanel
+                          ? 'bg-[#3a2520] text-[#e09f94]'
+                          : 'text-[#b58b82] hover:text-[#e09f94]'
+                      }`}
+                    >
+                      Taget ud ({totalCardsCut})
+                    </button>
+                  )}
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
@@ -2862,6 +2311,92 @@ export default function App() {
                   {fullDeckLoadProgress.total})...
                 </div>
               )}
+
+              {/* Subtle 2-Card Combo Notice on Mit Deck (whenever new upgrades introduce a 2-card combo) */}
+              {detectedCombos.newUpgradeCombos.length > 0 && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#4a3b2c] bg-[#241d17] px-3.5 py-2 text-xs text-[#e7cba0]">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-semibold">
+                      2-korts combo fundet ({detectedCombos.newUpgradeCombos.length}):
+                    </span>
+                    {detectedCombos.newUpgradeCombos.map((c) => (
+                      <a
+                        key={c.id}
+                        href={c.spellbookUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 rounded bg-[#181513] px-2 py-0.5 text-[11px] text-[#d6cec5] hover:text-[#f3efe9]"
+                      >
+                        <span>{c.cards.join(' + ')}</span>
+                        <ExternalLink className="h-3 w-3 shrink-0" />
+                      </a>
+                    ))}
+                  </div>
+                  {newComboSurcharge > 0 && (
+                    <span className="font-mono font-semibold">
+                      +{newComboSurcharge.toFixed(1)} pt tillæg
+                    </span>
+                  )}
+                </div>
+              )}
+
+              {/* Collapsible Cut Precon Cards Panel (to view and undo removed cards!) */}
+              {showCutCardsPanel && totalCardsCut > 0 && (
+                <div className="space-y-2 rounded-xl border border-[#47312b] bg-[#1a1513] p-3.5 text-xs">
+                  <div className="flex items-center justify-between">
+                    <span className="font-semibold text-[#e09f94]">
+                      Kort taget ud fra Start-Precon ({totalCardsCut})
+                    </span>
+                    <button
+                      onClick={() => setShowCutCardsPanel(false)}
+                      className="text-[#8c8278] hover:text-[#f3efe9]"
+                    >
+                      Skjul
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2 md:grid-cols-3">
+                    {Object.entries(cuts)
+                      .filter(([, n]) => (n as number) > 0)
+                      .sort(([a], [b]) => a.localeCompare(b))
+                      .map(([name, cutQty]) => {
+                        const entry = basePreconEntries.find((e) =>
+                          sameCardName(e.name, name)
+                        );
+                        const cached =
+                          resolvedPreconCards.get(name.toLowerCase()) ||
+                          getCachedCard(name);
+                        return (
+                          <div
+                            key={name}
+                            className="flex items-center justify-between gap-2 rounded-lg border border-[#573a32] bg-[#241917] px-3 py-1.5 text-[#d6a99e]"
+                          >
+                            <button
+                              onClick={() => cached && setInspectedCard(cached)}
+                              className="min-w-0 flex-1 truncate text-left line-through hover:text-[#f3efe9]"
+                            >
+                              {cutQty > 1 ? `${cutQty}× ` : ''}
+                              {name}
+                            </button>
+                            {!viewingFriendOwner && (
+                              <button
+                                onClick={() =>
+                                  togglePreconCut(
+                                    entry?.name || name,
+                                    entry?.count || (cutQty as number),
+                                    Boolean(entry?.isCommander)
+                                  )
+                                }
+                                className="shrink-0 rounded bg-[#2e201d] px-2 py-0.5 text-[11px] font-medium text-[#e7cba0] hover:bg-[#3d2925]"
+                              >
+                                Fortryd
+                              </button>
+                            )}
+                          </div>
+                        );
+                      })}
+                  </div>
+                </div>
+              )}
             </div>
 
             {/* CALM DECK-TJEK & LAVTHÆNGENDE FRUGTER PANEL */}
@@ -2885,11 +2420,11 @@ export default function App() {
               />
             )}
 
-            {/* Inline Search & Add directly into Full Deck (with approval workflow) */}
+            {/* Inline Search & Add directly into Full Deck (with quick filters, color filter & approval workflow) */}
             {!viewingFriendOwner && basePreconEntries.length > 0 && (
-              <div className="space-y-2 rounded-xl border border-[#2c2622] bg-[#1e1a17] p-3.5">
+              <div className="space-y-2.5 rounded-xl border border-[#2c2622] bg-[#1e1a17] p-3.5">
                 <form
-                  onSubmit={handleInlineDeckSearch}
+                  onSubmit={(e) => handleInlineDeckSearch(e)}
                   className="flex flex-wrap items-center gap-2"
                 >
                   <div className="relative min-w-[200px] flex-1">
@@ -2898,7 +2433,7 @@ export default function App() {
                       type="text"
                       value={inlineSearchQuery}
                       onChange={(e) => setInlineSearchQuery(e.target.value)}
-                      placeholder="Søg og tilføj et kort direkte til decket (tilføjes i sin gruppe til godkendelse)..."
+                      placeholder='Søg og tilføj nye kort direkte til decket (f.eks. "Cultivate", "t:elf", "o:draw")...'
                       className="w-full rounded-lg border border-[#302924] bg-[#151210] py-2 pr-3 pl-9 text-xs text-[#f3efe9] placeholder-[#786e65] focus:border-[#c6a36e] focus:outline-none"
                     />
                   </div>
@@ -2909,6 +2444,19 @@ export default function App() {
                   >
                     {isInlineSearching ? 'Søger...' : 'Søg'}
                   </button>
+                  {inlineSearchResults.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setInlineSearchResults([]);
+                        setInlineSearchQuery('');
+                      }}
+                      className="inline-flex items-center gap-1 rounded-lg border border-[#332c26] bg-[#181513] px-2.5 py-2 text-xs text-[#9c9186] hover:text-[#f3efe9]"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                      Luk
+                    </button>
+                  )}
                   {pendingApprovalNames.size > 0 && (
                     <button
                       type="button"
@@ -2920,10 +2468,50 @@ export default function App() {
                   )}
                 </form>
 
+                {/* Quick Search Chips + Commander Color Identity Filter */}
+                <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                  {QUICK_SEARCH_PRESETS.map((preset) => (
+                    <button
+                      key={preset.label}
+                      type="button"
+                      onClick={() => {
+                        setInlineSearchQuery(preset.query);
+                        handleInlineDeckSearch(undefined, preset.query);
+                      }}
+                      className="rounded-lg border border-[#2c2622] bg-[#181513] px-2.5 py-1 text-[11px] text-[#a89e93] transition hover:border-[#453b33] hover:text-[#f3efe9]"
+                    >
+                      {preset.label}
+                    </button>
+                  ))}
+
+                  {commanderColorIdentity.length > 0 && (
+                    <label className="ml-auto inline-flex cursor-pointer items-center gap-1.5 text-[11px] text-[#a89e93]">
+                      <input
+                        type="checkbox"
+                        checked={filterByCommanderColors}
+                        onChange={(e) =>
+                          setFilterByCommanderColors(e.target.checked)
+                        }
+                        className="accent-[#c6a36e]"
+                      />
+                      Kun {commanderColorIdentity.join('')}
+                    </label>
+                  )}
+                </div>
+
+                {shopError && (
+                  <div className="rounded-lg border border-[#573a32] bg-[#241917] px-3 py-2 text-xs text-[#e09f94]">
+                    {shopError}
+                  </div>
+                )}
+
                 {inlineSearchResults.length > 0 && (
                   <div className="grid grid-cols-1 gap-1.5 pt-1 sm:grid-cols-2 lg:grid-cols-3">
                     {inlineSearchResults.map((card) => {
                       const val = evaluateCardValue(card, engineConfig, false);
+                      const alreadyInPrecon = basePreconEntries.some((e) =>
+                        sameCardName(e.name, card.name)
+                      );
                       return (
                         <button
                           key={card.name}
@@ -2935,7 +2523,9 @@ export default function App() {
                             {card.name}
                           </span>
                           <span className="shrink-0 font-mono text-[11px] text-[#e7cba0]">
-                            {val.points.toFixed(1)} pt · Vis
+                            {alreadyInPrecon && !val.isBasicLand
+                              ? 'I precon (0 pt)'
+                              : `${val.points.toFixed(1)} pt · Vis`}
                           </span>
                         </button>
                       );
@@ -3053,10 +2643,8 @@ export default function App() {
                                       <button
                                         onClick={() => {
                                           const baseEntry =
-                                            basePreconEntries.find(
-                                              (e) =>
-                                                e.name.toLowerCase() ===
-                                                item.name.toLowerCase()
+                                            basePreconEntries.find((e) =>
+                                              sameCardName(e.name, item.name)
                                             );
                                           if (baseEntry) {
                                             togglePreconCut(
@@ -3151,58 +2739,6 @@ export default function App() {
       </main>
 
       {/* =========================================================
-          MOBILE STICKY BOTTOM BAR + SLIDE-UP DRAWER (FOR PHONES!)
-         ========================================================= */}
-      {step === 'build' && (
-        <div className="fixed inset-x-0 bottom-0 z-30 border-t border-[#332c26] bg-[#1e1a17]/95 px-4 py-2.5 backdrop-blur-md lg:hidden">
-          <div className="flex items-center justify-between gap-3">
-            <button
-              onClick={() => setShowMobileDrawer(true)}
-              className="flex flex-1 items-center justify-between rounded-lg border border-[#3a322c] bg-[#26201c] px-3.5 py-2 text-xs"
-            >
-              <span className="font-medium text-[#f3efe9]">
-                +{totalCardsAdded} ind · -{totalCardsCut} ud
-              </span>
-              <span className="font-mono text-[#e7cba0]">
-                {totalPointsUsed.toFixed(1)} / {budgetLimit} pt ▲
-              </span>
-            </button>
-            <button
-              onClick={() => setStep('full')}
-              className="rounded-lg bg-[#c6a36e] px-3.5 py-2 text-xs font-semibold text-[#181513]"
-            >
-              Færdigt ({currentDeckCount})
-            </button>
-          </div>
-        </div>
-      )}
-
-      {showMobileDrawer && (
-        <div
-          onClick={() => setShowMobileDrawer(false)}
-          className="fixed inset-0 z-50 flex items-end bg-black/70 backdrop-blur-xs lg:hidden"
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="max-h-[85vh] w-full overflow-y-auto rounded-t-2xl border-t border-[#3a322c] bg-[#1e1a17] p-5"
-          >
-            <div className="mb-3 flex items-center justify-between">
-              <span className="text-sm font-semibold text-[#f3efe9]">
-                Dine ændringer ({currentDeckCount} / 100 kort)
-              </span>
-              <button
-                onClick={() => setShowMobileDrawer(false)}
-                className="p-1 text-[#9c9186]"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            {renderInOutDrawerContent()}
-          </div>
-        </div>
-      )}
-
-      {/* =========================================================
           PRECON PREVIEW MODAL: ARTWORK + ANALYSE + STRATEGI + DECKLISTE
          ========================================================= */}
       {previewPrecon && (() => {
@@ -3212,11 +2748,11 @@ export default function App() {
         );
         const cmdArt = getCommanderArtUrl(previewPrecon.commanders[0]);
         const sortedCards = [...previewPrecon.cards].sort((a, b) => {
-          const aCmd = previewPrecon.commanders.some(
-            (c) => c.toLowerCase() === a.name.toLowerCase()
+          const aCmd = previewPrecon.commanders.some((c) =>
+            sameCardName(c, a.name)
           );
-          const bCmd = previewPrecon.commanders.some(
-            (c) => c.toLowerCase() === b.name.toLowerCase()
+          const bCmd = previewPrecon.commanders.some((c) =>
+            sameCardName(c, b.name)
           );
           if (aCmd !== bCmd) return aCmd ? -1 : 1;
           return a.name.localeCompare(b.name);
@@ -3520,20 +3056,16 @@ export default function App() {
               {!viewingFriendOwner && (
                 <div className="mt-5 flex items-center justify-between gap-2 border-t border-[#2c2622] pt-4 text-xs">
                   {(() => {
-                    const baseEntry = basePreconEntries.find(
-                      (e) =>
-                        e.name.toLowerCase() ===
-                        inspectedCard.name.toLowerCase()
+                    const baseEntry = basePreconEntries.find((e) =>
+                      sameCardName(e.name, inspectedCard.name)
                     );
                     const isInPrecon =
                       Boolean(baseEntry) && !inspectedValuation.isBasicLand;
                     const isCut = baseEntry
                       ? (cuts[baseEntry.name] || 0) >= baseEntry.count
                       : false;
-                    const isInCart = cart.some(
-                      (c) =>
-                        c.card.name.toLowerCase() ===
-                        inspectedCard.name.toLowerCase()
+                    const isInCart = cart.some((c) =>
+                      sameCardName(c.card.name, inspectedCard.name)
                     );
 
                     if (isInPrecon && baseEntry) {
