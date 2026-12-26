@@ -308,6 +308,11 @@ export function openHighResProxyPrintWindow(
       <p>${expandedImages.length} kort${tokens.length > 0 ? ` + ${tokens.length} automatisk fundne tokens` : ''} (${pages.length} A4-side${pages.length > 1 ? 'r' : ''}) · Scryfall 745×1040 PNG · Husk <strong>100% skalering</strong>!</p>
     </div>
     <div class="controls">
+      <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;" title="Valgfrit: Søg efter 600-800 DPI community-scans på MPCFill (falder automatisk tilbage til Scryfall 300 DPI hvis kortet ikke findes)">
+        <input type="checkbox" id="toggleMpcFill" onchange="toggleMpcFill()" />
+        <span>Brug MPCFill (600–800 DPI)</span>
+        <span id="mpcStatus" style="color:#c6a36e;font-size:11px;"></span>
+      </label>
       ${
         tokens.length > 0
           ? `<label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;">
@@ -345,7 +350,14 @@ export function openHighResProxyPrintWindow(
             .map(
               (c) => `
             <div class="cell${c.isToken ? ' token-cell' : ''}">
-              <img src="${c.src}" alt="${c.name.replace(/"/g, '')}" />
+              <img
+                src="${c.src}"
+                data-scryfall="${c.src}"
+                data-cardname="${c.name.replace(/"/g, '&quot;')}"
+                data-istoken="${c.isToken ? '1' : '0'}"
+                onerror="if (this.src !== this.dataset.scryfall) this.src = this.dataset.scryfall;"
+                alt="${c.name.replace(/"/g, '')}"
+              />
             </div>`
             )
             .join('')}
@@ -369,6 +381,63 @@ export function openHighResProxyPrintWindow(
       document.querySelectorAll('.token-cell').forEach((cell) => {
         cell.style.display = show ? '' : 'none';
       });
+    }
+
+    let mpcCache = null;
+    async function toggleMpcFill() {
+      const cb = document.getElementById('toggleMpcFill');
+      const status = document.getElementById('mpcStatus');
+      const imgs = Array.from(document.querySelectorAll('.cell img[data-istoken="0"]'));
+
+      if (!cb || !cb.checked) {
+        imgs.forEach((img) => { img.src = img.dataset.scryfall; });
+        if (status) status.textContent = '';
+        return;
+      }
+
+      if (mpcCache) {
+        let hit = 0;
+        imgs.forEach((img) => {
+          const key = (img.dataset.cardname || '').toLowerCase();
+          if (mpcCache[key]?.url) {
+            img.src = mpcCache[key].url;
+            hit++;
+          }
+        });
+        if (status) status.textContent = '(' + hit + '/' + imgs.length + ' fundet)';
+        return;
+      }
+
+      if (status) status.textContent = '(Søger...)';
+      try {
+        const names = Array.from(new Set(imgs.map((img) => img.dataset.cardname).filter(Boolean)));
+        const res = await fetch('https://wfrddmvvfgsdekauijpd.supabase.co/functions/v1/mpcfill-proxy', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'apikey': 'sb_publishable_U41pGVyfrAfQxsFr6PJLSQ_PELdGGCR'
+          },
+          body: JSON.stringify({ cards: names })
+        });
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        const data = await res.json();
+        mpcCache = data.results || {};
+        let hit = 0;
+        imgs.forEach((img) => {
+          const key = (img.dataset.cardname || '').toLowerCase();
+          if (mpcCache[key]?.url) {
+            img.src = mpcCache[key].url;
+            hit++;
+          }
+        });
+        if (status) {
+          status.textContent = hit > 0
+            ? '(' + hit + '/' + imgs.length + ' opgraderet)'
+            : '(Ingen fundet — bruger Scryfall 300 DPI)';
+        }
+      } catch (err) {
+        if (status) status.textContent = '(Ikke tilgængelig endnu — bruger Scryfall 300 DPI)';
+      }
     }
     applyPreset();
   </script>
