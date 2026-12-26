@@ -57,7 +57,10 @@ import {
   upsertCloudDeck,
   UserSession,
 } from './services/cloudSyncService';
-import { openHighResProxyPrintWindow } from './services/proxyPrintService';
+import {
+  getHighResScryfallPng,
+  openHighResProxyPrintWindow,
+} from './services/proxyPrintService';
 
 interface PreconDefinition {
   id: string;
@@ -175,6 +178,7 @@ export default function App() {
   const [shopError, setShopError] = useState<string | null>(null);
   const [filterByCommanderColors, setFilterByCommanderColors] = useState(false);
   const [inspectedCard, setInspectedCard] = useState<EngineCardInput | null>(null);
+  const [showBackFaceInModal, setShowBackFaceInModal] = useState(false);
 
   const [drawerTab, setDrawerTab] = useState<'in' | 'out'>('in');
   const [cutSearchQuery, setCutSearchQuery] = useState('');
@@ -2095,6 +2099,13 @@ export default function App() {
                   </div>
                   <p className="mt-0.5 text-xs text-[#9c9186]">
                     {assembledFullDeck.totalCount} kort i alt · {totalCardsAdded} nye kort tilføjet ({totalPointsUsed.toFixed(1)} / {budgetLimit} pt) · {totalCardsCut} kort taget ud
+                    {assembledFullDeck.totalCount !== 100 && basePreconEntries.length > 0 && (
+                      <span className="ml-2 text-[#e09f7d]">
+                        ({assembledFullDeck.totalCount > 100
+                          ? `mangler at tage ${assembledFullDeck.totalCount - 100} kort ud for at ramme 100`
+                          : `mangler ${100 - assembledFullDeck.totalCount} kort for at ramme 100`})
+                      </span>
+                    )}
                   </p>
                 </div>
 
@@ -2401,44 +2412,82 @@ export default function App() {
       )}
 
       {/* =========================================================
-          PROGRESSIVE DISCLOSURE MODAL: CARD DETAILS ON CLICK
+          PROGRESSIVE DISCLOSURE MODAL: LARGE HIGH-RES PNG CARD SHOWCASE!
          ========================================================= */}
       {inspectedCard && inspectedValuation && (
         <div
-          onClick={() => setInspectedCard(null)}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-xs"
+          onClick={() => {
+            setInspectedCard(null);
+            setShowBackFaceInModal(false);
+          }}
+          className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/85 p-4 backdrop-blur-sm"
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md rounded-2xl border border-[#3a322c] bg-[#211c19] p-5 shadow-2xl"
+            className="my-auto flex w-full max-w-3xl flex-col items-center gap-6 rounded-2xl border border-[#3a322c] bg-[#211c19] p-5 shadow-2xl md:flex-row md:items-start md:p-6"
           >
-            <div className="flex gap-4">
-              {inspectedCard.image_url && (
+            {/* Crystal-Clear Large 745x1040 Scryfall PNG Card */}
+            <div className="flex flex-col items-center gap-2.5 shrink-0">
+              {(inspectedCard.image_url || inspectedCard.highres_image_url) && (
                 <img
-                  src={inspectedCard.image_url}
+                  key={`${inspectedCard.name}-${showBackFaceInModal ? 'back' : 'front'}`}
+                  src={
+                    showBackFaceInModal && inspectedCard.back_highres_image_url
+                      ? inspectedCard.back_highres_image_url
+                      : getHighResScryfallPng(inspectedCard)
+                  }
+                  onError={(e) => {
+                    if (
+                      !showBackFaceInModal &&
+                      inspectedCard.image_url &&
+                      e.currentTarget.src !== inspectedCard.image_url
+                    ) {
+                      e.currentTarget.src = inspectedCard.image_url;
+                    }
+                  }}
                   alt={inspectedCard.name}
-                  className="w-28 shrink-0 rounded-lg shadow-md"
+                  className="w-[310px] sm:w-[372px] max-w-full rounded-[16px] shadow-2xl ring-1 ring-black/40"
                 />
               )}
-              <div className="min-w-0 flex-1">
-                <div className="flex items-start justify-between gap-2">
-                  <h3 className="text-sm font-semibold text-[#f3efe9]">
-                    {inspectedCard.name}
-                  </h3>
+              {inspectedCard.back_highres_image_url && (
+                <button
+                  onClick={() => setShowBackFaceInModal(!showBackFaceInModal)}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#3a322c] bg-[#181513] px-3 py-1.5 text-xs font-medium text-[#e7cba0] hover:border-[#c6a36e]"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  Vend kort ({showBackFaceInModal ? 'Vis forside' : 'Vis bagside'})
+                </button>
+              )}
+            </div>
+
+            {/* Right / Bottom: Calm Valuation & Card Breakdown */}
+            <div className="flex w-full min-w-0 flex-1 flex-col justify-between self-stretch">
+              <div>
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <h3 className="text-base font-semibold text-[#f3efe9] sm:text-lg">
+                      {inspectedCard.name}
+                    </h3>
+                    <p className="mt-0.5 text-xs text-[#9c9186]">
+                      {inspectedCard.type_line}
+                      {inspectedCard.set_name ? ` · ${inspectedCard.set_name}` : ''}
+                    </p>
+                  </div>
                   <button
-                    onClick={() => setInspectedCard(null)}
-                    className="text-[#8c8278] hover:text-white"
+                    onClick={() => {
+                      setInspectedCard(null);
+                      setShowBackFaceInModal(false);
+                    }}
+                    className="rounded-lg p-1.5 text-[#8c8278] hover:bg-[#2c2520] hover:text-white"
                   >
                     <X className="h-4 w-4" />
                   </button>
                 </div>
-                <p className="mt-0.5 text-xs text-[#9c9186]">
-                  {inspectedCard.type_line}
-                </p>
 
-                <div className="mt-3 rounded-lg border border-[#2f2823] bg-[#181513] p-3 font-mono text-xs space-y-1 text-[#b5aa9e]">
+                {/* Point Breakdown */}
+                <div className="mt-4 rounded-xl border border-[#2f2823] bg-[#181513] p-4 font-mono text-xs space-y-2 text-[#b5aa9e]">
                   <div className="flex justify-between">
-                    <span>Pris (${inspectedValuation.lowestUsd.toFixed(2)}):</span>
+                    <span>Laveste pris (${inspectedValuation.lowestUsd.toFixed(2)}):</span>
                     <span>+{inspectedValuation.priceScore.toFixed(2)}</span>
                   </div>
                   <div className="flex justify-between">
@@ -2453,30 +2502,77 @@ export default function App() {
                   )}
                   {inspectedValuation.bonusPoints > 0 && (
                     <div className="flex justify-between text-[#e7cba0]">
-                      <span>Bracket-tillæg:</span>
+                      <span>Bracket / Fixing tillæg:</span>
                       <span>+{inspectedValuation.bonusPoints.toFixed(1)}</span>
                     </div>
                   )}
-                  <div className="flex justify-between border-t border-[#2a2420] pt-1.5 font-semibold text-[#e7cba0]">
-                    <span>Kort-pris:</span>
-                    <span>{inspectedValuation.points.toFixed(1)} pt</span>
+                  <div className="flex justify-between border-t border-[#2a2420] pt-2 text-sm font-semibold text-[#e7cba0]">
+                    <span>
+                      {(preconCountMap.get(inspectedCard.name.toLowerCase()) || 0) > 0 &&
+                      !inspectedValuation.isBasicLand
+                        ? 'I Start-Precon:'
+                        : 'Upgrade-pris:'}
+                    </span>
+                    <span>
+                      {(preconCountMap.get(inspectedCard.name.toLowerCase()) || 0) > 0 &&
+                      !inspectedValuation.isBasicLand
+                        ? '0.0 pt (Normalt ' + inspectedValuation.points.toFixed(1) + ' pt)'
+                        : `${inspectedValuation.points.toFixed(1)} pt`}
+                    </span>
                   </div>
                 </div>
-              </div>
-            </div>
 
-            {inspectedValuation.tags.length > 0 && (
-              <div className="mt-3 flex flex-wrap gap-1.5">
-                {inspectedValuation.tags.map((t) => (
-                  <span
-                    key={t.label}
-                    className="rounded-md border border-[#362f29] bg-[#181513] px-2 py-0.5 text-[11px] text-[#b5aa9e]"
-                  >
-                    {t.label}
-                  </span>
-                ))}
+                {inspectedValuation.tags.length > 0 && (
+                  <div className="mt-3 flex flex-wrap gap-1.5">
+                    {inspectedValuation.tags.map((t) => (
+                      <span
+                        key={t.label}
+                        title={t.detail}
+                        className="rounded-md border border-[#362f29] bg-[#181513] px-2.5 py-1 text-[11px] text-[#b5aa9e]"
+                      >
+                        {t.label}
+                      </span>
+                    ))}
+                  </div>
+                )}
               </div>
-            )}
+
+              {/* Action Button directly inside High-Res Card Modal when editing own deck! */}
+              {!viewingFriendOwner && (
+                <div className="mt-5 flex items-center justify-end gap-2 border-t border-[#2c2622] pt-4 text-xs">
+                  {(preconCountMap.get(inspectedCard.name.toLowerCase()) || 0) > 0 &&
+                  !inspectedValuation.isBasicLand ? (
+                    <span className="text-[#8c8278]">
+                      Sidder allerede i din Start-Precon (0 pt)
+                    </span>
+                  ) : cart.some(
+                      (c) =>
+                        c.card.name.toLowerCase() ===
+                        inspectedCard.name.toLowerCase()
+                    ) ? (
+                    <button
+                      onClick={() => {
+                        updateCartCount(inspectedCard.name, -1);
+                        setInspectedCard(null);
+                      }}
+                      className="rounded-lg border border-[#573a32] bg-[#241917] px-4 py-2 font-medium text-[#e09f94]"
+                    >
+                      Fjern fra opgraderinger
+                    </button>
+                  ) : (
+                    <button
+                      onClick={() => {
+                        addCardToCart(inspectedCard, 1);
+                        setInspectedCard(null);
+                      }}
+                      className="rounded-lg bg-[#c6a36e] px-4 py-2 font-semibold text-[#181513] hover:bg-[#d4b37f]"
+                    >
+                      + Tilføj til deck ({inspectedValuation.points.toFixed(1)} pt)
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
           </div>
         </div>
       )}
