@@ -380,6 +380,12 @@ export default function App() {
   const [fullDeckGroup, setFullDeckGroup] = useState<
     'none' | 'type' | 'cmc' | 'origin'
   >('type');
+  const [inlineSearchQuery, setInlineSearchQuery] = useState('');
+  const [inlineSearchResults, setInlineSearchResults] = useState<EngineCardInput[]>([]);
+  const [isInlineSearching, setIsInlineSearching] = useState(false);
+  const [pendingApprovalNames, setPendingApprovalNames] = useState<Set<string>>(
+    () => new Set()
+  );
   const [fullDeckLoadProgress, setFullDeckLoadProgress] = useState<{
     loaded: number;
     total: number;
@@ -1067,6 +1073,60 @@ export default function App() {
         )
         .filter((item) => item.count > 0)
     );
+    if (delta < 0) {
+      setPendingApprovalNames((prev) => {
+        const next = new Set(prev);
+        next.delete(cardName.toLowerCase());
+        return next;
+      });
+    }
+  }
+
+  async function handleInlineDeckSearch(e?: React.FormEvent) {
+    if (e) e.preventDefault();
+    const q = inlineSearchQuery.trim();
+    if (!q) return;
+    setIsInlineSearching(true);
+    try {
+      const results = await searchScryfallCards(
+        q,
+        filterByCommanderColors && commanderColorIdentity.length > 0
+          ? commanderColorIdentity
+          : undefined
+      );
+      setInlineSearchResults(results.slice(0, 6));
+    } catch {
+      setInlineSearchResults([]);
+    } finally {
+      setIsInlineSearching(false);
+    }
+  }
+
+  function addPendingCardToDeck(card: EngineCardInput) {
+    addCardToCart(card, 1);
+    setPendingApprovalNames((prev) => {
+      const next = new Set(prev);
+      next.add(card.name.toLowerCase());
+      return next;
+    });
+    setInlineSearchQuery('');
+    setInlineSearchResults([]);
+    notify(`"${card.name}" tilføjet — afventer godkendelse i sin gruppe`);
+  }
+
+  function approvePendingCard(cardName: string) {
+    setPendingApprovalNames((prev) => {
+      const next = new Set(prev);
+      next.delete(cardName.toLowerCase());
+      return next;
+    });
+    notify(`"${cardName}" godkendt i decket`);
+  }
+
+  function approveAllPendingCards() {
+    const cnt = pendingApprovalNames.size;
+    setPendingApprovalNames(new Set());
+    notify(`${cnt} kort godkendt i decket`);
   }
 
   function togglePreconCut(cardName: string, maxCount: number, isCommander?: boolean) {
@@ -2657,6 +2717,66 @@ export default function App() {
               />
             )}
 
+            {/* Inline Search & Add directly into Full Deck (with approval workflow) */}
+            {!viewingFriendOwner && basePreconEntries.length > 0 && (
+              <div className="space-y-2 rounded-xl border border-[#2c2622] bg-[#1e1a17] p-3.5">
+                <form
+                  onSubmit={handleInlineDeckSearch}
+                  className="flex flex-wrap items-center gap-2"
+                >
+                  <div className="relative min-w-[200px] flex-1">
+                    <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-[#786e65]" />
+                    <input
+                      type="text"
+                      value={inlineSearchQuery}
+                      onChange={(e) => setInlineSearchQuery(e.target.value)}
+                      placeholder="Søg og tilføj et kort direkte til decket (tilføjes i sin gruppe til godkendelse)..."
+                      className="w-full rounded-lg border border-[#302924] bg-[#151210] py-2 pr-3 pl-9 text-xs text-[#f3efe9] placeholder-[#786e65] focus:border-[#c6a36e] focus:outline-none"
+                    />
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={isInlineSearching}
+                    className="rounded-lg bg-[#c6a36e] px-3.5 py-2 text-xs font-semibold text-[#181513] hover:bg-[#d4b37f] disabled:opacity-60"
+                  >
+                    {isInlineSearching ? 'Søger...' : 'Søg'}
+                  </button>
+                  {pendingApprovalNames.size > 0 && (
+                    <button
+                      type="button"
+                      onClick={approveAllPendingCards}
+                      className="rounded-lg border border-[#6e5a40] bg-[#2a231c] px-3 py-2 text-xs font-medium text-[#e7cba0] hover:bg-[#362c22]"
+                    >
+                      Godkend alle ({pendingApprovalNames.size})
+                    </button>
+                  )}
+                </form>
+
+                {inlineSearchResults.length > 0 && (
+                  <div className="grid grid-cols-1 gap-1.5 pt-1 sm:grid-cols-2 lg:grid-cols-3">
+                    {inlineSearchResults.map((card) => {
+                      const val = evaluateCardValue(card, engineConfig, false);
+                      return (
+                        <button
+                          key={card.name}
+                          type="button"
+                          onClick={() => addPendingCardToDeck(card)}
+                          className="flex items-center justify-between gap-2 rounded-lg border border-[#2e2823] bg-[#181513] px-3 py-2 text-left text-xs transition hover:border-[#c6a36e] hover:bg-[#221d18]"
+                        >
+                          <span className="truncate font-medium text-[#f3efe9]">
+                            {card.name}
+                          </span>
+                          <span className="shrink-0 font-mono text-[11px] text-[#e7cba0]">
+                            + {val.points.toFixed(1)} pt
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
+
             {/* Decklist Display (Either Clean Categories or Visual Gallery) */}
             {assembledFullDeck.visibleCards.length === 0 ? (
               <div className="rounded-xl border border-dashed border-[#2f2924] p-10 text-center text-xs text-[#8c8278]">
@@ -2680,39 +2800,76 @@ export default function App() {
                       </span>
                     </div>
                     <ul className="mt-2.5 space-y-1 text-xs">
-                      {grp.items.map((item) => (
-                        <li
-                          key={item.name}
-                          onClick={() => item.card && setInspectedCard(item.card)}
-                          className={`flex cursor-pointer items-center justify-between gap-2 rounded-md px-2 py-1.5 transition hover:bg-[#26201c] ${
-                            item.isUpgrade ? 'text-[#f3efe9]' : 'text-[#b5aa9e]'
-                          }`}
-                        >
-                          <span className="flex min-w-0 items-center gap-2 truncate">
-                            {item.isUpgrade && (
-                              <span
-                                className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#c6a36e]"
-                                title="Nyt kort tilføjet"
-                              />
-                            )}
-                            <span className="font-mono text-[11px] text-[#786e65]">
-                              {item.count}
-                            </span>
-                            <span className="truncate">{item.name}</span>
-                          </span>
-                          <span
-                            className={`shrink-0 font-mono text-[11px] ${
-                              item.isUpgrade
-                                ? 'text-[#e7cba0]'
-                                : 'text-[#6e655d]'
+                      {grp.items.map((item) => {
+                        const isPending =
+                          item.isUpgrade &&
+                          pendingApprovalNames.has(item.name.toLowerCase());
+                        return (
+                          <li
+                            key={item.name}
+                            onClick={() => item.card && setInspectedCard(item.card)}
+                            className={`flex cursor-pointer items-center justify-between gap-2 rounded-md px-2 py-1.5 transition hover:bg-[#26201c] ${
+                              isPending
+                                ? 'border border-[#8c7048]/60 bg-[#2a2219] text-[#f3efe9]'
+                                : item.isUpgrade
+                                ? 'text-[#f3efe9]'
+                                : 'text-[#b5aa9e]'
                             }`}
                           >
-                            {item.isUpgrade
-                              ? `${item.pointsCost.toFixed(1)} pt`
-                              : '0 pt'}
-                          </span>
-                        </li>
-                      ))}
+                            <span className="flex min-w-0 items-center gap-2 truncate">
+                              {item.isUpgrade && (
+                                <span
+                                  className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                                    isPending
+                                      ? 'bg-amber-400'
+                                      : 'bg-[#c6a36e]'
+                                  }`}
+                                  title={
+                                    isPending
+                                      ? 'Tilføjelse — afventer godkendelse'
+                                      : 'Nyt kort tilføjet'
+                                  }
+                                />
+                              )}
+                              <span className="font-mono text-[11px] text-[#786e65]">
+                                {item.count}
+                              </span>
+                              <span className="truncate">{item.name}</span>
+                            </span>
+                            {isPending && !viewingFriendOwner ? (
+                              <span
+                                className="flex shrink-0 items-center gap-1"
+                                onClick={(e) => e.stopPropagation()}
+                              >
+                                <button
+                                  onClick={() => approvePendingCard(item.name)}
+                                  className="rounded bg-[#c6a36e] px-1.5 py-0.5 text-[10px] font-semibold text-[#181513] hover:bg-[#d4b37f]"
+                                >
+                                  Godkend
+                                </button>
+                                <button
+                                  onClick={() => updateCartCount(item.name, -1)}
+                                  className="rounded border border-[#573a32] px-1.5 py-0.5 text-[10px] text-[#e09f94] hover:bg-[#3a2520]"
+                                >
+                                  Fjern
+                                </button>
+                              </span>
+                            ) : (
+                              <span
+                                className={`shrink-0 font-mono text-[11px] ${
+                                  item.isUpgrade
+                                    ? 'text-[#e7cba0]'
+                                    : 'text-[#6e655d]'
+                                }`}
+                              >
+                                {item.isUpgrade
+                                  ? `${item.pointsCost.toFixed(1)} pt`
+                                  : '0 pt'}
+                              </span>
+                            )}
+                          </li>
+                        );
+                      })}
                     </ul>
                   </div>
                 ))}
