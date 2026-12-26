@@ -19,6 +19,7 @@ import {
   LayoutGrid,
   List,
   Settings,
+  ShieldCheck,
   Printer,
   PieChart,
   X,
@@ -368,6 +369,7 @@ export default function App() {
     'categories'
   );
   const [showStatsPanel, setShowStatsPanel] = useState(true);
+  const [showDeckCheckPanel, setShowDeckCheckPanel] = useState(false);
   const [previewPrecon, setPreviewPrecon] = useState<PreconDefinition | null>(
     null
   );
@@ -2804,6 +2806,18 @@ export default function App() {
                   </select>
 
                   <button
+                    onClick={() => setShowDeckCheckPanel(!showDeckCheckPanel)}
+                    className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 font-medium transition ${
+                      showDeckCheckPanel
+                        ? 'border-[#4a3e32] bg-[#26201b] text-[#e7cba0]'
+                        : 'border-[#2c2622] bg-[#181513] text-[#9c9186]'
+                    }`}
+                  >
+                    <ShieldCheck className="h-3.5 w-3.5" />
+                    Deck-Tjek
+                  </button>
+
+                  <button
                     onClick={() => setShowStatsPanel(!showStatsPanel)}
                     className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 font-medium transition ${
                       showStatsPanel
@@ -2849,6 +2863,15 @@ export default function App() {
                 </div>
               )}
             </div>
+
+            {/* CALM DECK-TJEK & LAVTHÆNGENDE FRUGTER PANEL */}
+            {showDeckCheckPanel && assembledFullDeck.totalCount > 0 && (
+              <DeckHealthCheckPanel
+                cards={assembledFullDeck.allCards}
+                totalCount={assembledFullDeck.totalCount}
+                budgetRemaining={Math.max(0, budgetLimit - totalPointsUsed)}
+              />
+            )}
 
             {/* CALM VISUAL IMPACT & PIE/DONUT STATISTICS PANEL */}
             {showStatsPanel && assembledFullDeck.totalCount > 0 && (
@@ -4123,6 +4146,240 @@ function DeckImpactStatsCard({
             Henter preconens kortdata for at beregne Før → Efter Power Level...
           </p>
         )}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Calm EDH Health Check + Low-Hanging Fruit Panel ("Deck-Tjek")
+ * Uses modern Commander (EDH) benchmarks:
+ *  - Lands: 36-38 | Ramp: 10-12 | Draw: 10-12 | Removal: 10-12 (incl. 2-3 wipes) | Avg CMC <= 3.3
+ */
+function DeckHealthCheckPanel({
+  cards,
+  totalCount,
+  budgetRemaining,
+}: {
+  cards: {
+    name: string;
+    count: number;
+    card?: EngineCardInput;
+    category: string;
+  }[];
+  totalCount: number;
+  budgetRemaining: number;
+}) {
+  let lands = 0;
+  let tappedLands = 0;
+  let ramp = 0;
+  let draw = 0;
+  let removal = 0;
+  let boardWipes = 0;
+  let cmcSum = 0;
+  let nonLandCount = 0;
+  let highCmcCount = 0;
+  let resolvedCount = 0;
+
+  for (const item of cards) {
+    const c = item.card;
+    if (!c) continue;
+    resolvedCount += item.count;
+    const tl = (c.type_line || '').toLowerCase();
+    const ot = (c.oracle_text || '').toLowerCase();
+
+    if (tl.includes('land')) {
+      lands += item.count;
+      if (ot.includes('enters tapped') || ot.includes('enters the battlefield tapped')) {
+        tappedLands += item.count;
+      }
+      continue;
+    }
+
+    const cmc = c.cmc || 0;
+    cmcSum += cmc * item.count;
+    nonLandCount += item.count;
+    if (cmc >= 6) highCmcCount += item.count;
+
+    if (
+      ot.includes('add {') ||
+      (ot.includes('search your library for') && ot.includes('land')) ||
+      ot.includes('treasure token')
+    ) {
+      ramp += item.count;
+    }
+
+    if (
+      ot.includes('draw a card') ||
+      ot.includes('draw two') ||
+      ot.includes('draw three') ||
+      ot.includes('draw x') ||
+      ot.includes('draw cards') ||
+      ot.includes('exile the top') && ot.includes('you may play')
+    ) {
+      draw += item.count;
+    }
+
+    if (
+      ot.includes('destroy all') ||
+      ot.includes('exile all') ||
+      ot.includes('all creatures get -') ||
+      ot.includes('each player sacrifices')
+    ) {
+      boardWipes += item.count;
+      removal += item.count;
+    } else if (
+      ot.includes('destroy target') ||
+      ot.includes('exile target') ||
+      ot.includes('counter target') ||
+      ot.includes('return target') && ot.includes("owner's hand")
+    ) {
+      removal += item.count;
+    }
+  }
+
+  if (resolvedCount < 40) {
+    return (
+      <div className="rounded-xl border border-[#2c2622] bg-[#1e1a17] p-4 text-xs text-[#9c9186]">
+        Analyserer korttekst for at tjekke Lands, Ramp, Korttræk, Removal og Mana-kurve...
+      </div>
+    );
+  }
+
+  const avgCmc = nonLandCount > 0 ? cmcSum / nonLandCount : 0;
+
+  type Status = 'ok' | 'warn' | 'low';
+  const pillars: {
+    label: string;
+    value: string;
+    target: string;
+    status: Status;
+  }[] = [
+    {
+      label: 'Lands',
+      value: `${lands}`,
+      target: 'Normal: 36–38',
+      status: lands >= 36 && lands <= 39 ? 'ok' : lands >= 34 && lands <= 41 ? 'warn' : 'low',
+    },
+    {
+      label: 'Ramp (Mana)',
+      value: `${ramp}`,
+      target: 'Normal: 10–12',
+      status: ramp >= 10 ? 'ok' : ramp >= 8 ? 'warn' : 'low',
+    },
+    {
+      label: 'Korttræk (Draw)',
+      value: `${draw}`,
+      target: 'Normal: 10–12',
+      status: draw >= 10 ? 'ok' : draw >= 7 ? 'warn' : 'low',
+    },
+    {
+      label: 'Removal & Wipes',
+      value: `${removal} (${boardWipes} wipes)`,
+      target: 'Normal: 10–12',
+      status: removal >= 10 ? 'ok' : removal >= 7 ? 'warn' : 'low',
+    },
+    {
+      label: 'Gns. Mana (CMC)',
+      value: avgCmc.toFixed(2),
+      target: 'Mål: under 3.4',
+      status: avgCmc <= 3.35 ? 'ok' : avgCmc <= 3.7 ? 'warn' : 'low',
+    },
+  ];
+
+  const fruits: string[] = [];
+  if (totalCount !== 100) {
+    fruits.push(
+      totalCount > 100
+        ? `Decket har ${totalCount} kort — tag ${totalCount - 100} kort ud for at ramme 100.`
+        : `Decket har kun ${totalCount} kort — der mangler ${100 - totalCount} kort til 100.`
+    );
+  }
+  if (tappedLands >= 10) {
+    fruits.push(
+      `Du har ${tappedLands} tapped lands — at opgradere 3–5 af dem til hurtige dual-lands er ofte den mest mærkbare forbedring i et precon.`
+    );
+  }
+  if (highCmcCount >= 7) {
+    fruits.push(
+      `Du har ${highCmcCount} tunge kort (6+ mana) — at skifte 2–3 af de langsomste ud med billigere kort sænker kurven mærkbart.`
+    );
+  }
+  if (draw < 8) {
+    fruits.push(
+      `Kun ${draw} korttræk — her kan du hente stor stabilitet for ganske få point.`
+    );
+  }
+  if (ramp < 9) {
+    fruits.push(
+      `Kun ${ramp} ramp-kort — et par billige 2-mana rocks eller land-ramp giver en hurtigere start.`
+    );
+  }
+  if (boardWipes < 2) {
+    fruits.push(
+      `Kun ${boardWipes} board wipe${boardWipes === 1 ? '' : 's'} — 2–3 wipes hjælper dig tilbage i spillet, når en modstander løber fra bordet.`
+    );
+  }
+  if (fruits.length === 0) {
+    fruits.push(
+      `Alle basale dele sidder rigtig fint! ${
+        budgetRemaining >= 5
+          ? `Du har stadig ${budgetRemaining.toFixed(1)} pt tilbage af budgettet, hvis du vil finpudse synergien.`
+          : 'Decket ser både velbalanceret og kampklar ud.'
+      }`
+    );
+  }
+
+  const dotClass = (s: Status) =>
+    s === 'ok'
+      ? 'bg-emerald-400'
+      : s === 'warn'
+      ? 'bg-amber-400'
+      : 'bg-rose-400';
+
+  return (
+    <div className="grid grid-cols-1 gap-5 rounded-xl border border-[#2c2622] bg-[#1e1a17] p-5 md:grid-cols-2">
+      {/* Left: 5 Basal EDH Pillars */}
+      <div className="space-y-2.5">
+        <div className="text-xs font-semibold text-[#f3efe9]">
+          Basalt Deck-Tjek (EDH-standard)
+        </div>
+        <div className="space-y-2 text-xs">
+          {pillars.map((p) => (
+            <div
+              key={p.label}
+              className="flex items-center justify-between rounded-lg border border-[#28221e] bg-[#181513] px-3 py-2"
+            >
+              <span className="flex items-center gap-2 text-[#d6cec5]">
+                <span className={`h-2 w-2 rounded-full ${dotClass(p.status)}`} />
+                {p.label}
+              </span>
+              <span className="flex items-center gap-2.5">
+                <span className="text-[11px] text-[#786e65]">{p.target}</span>
+                <span className="font-mono font-semibold text-[#f3efe9]">
+                  {p.value}
+                </span>
+              </span>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* Right: Low-Hanging Fruit */}
+      <div className="space-y-2.5 border-t border-[#27221e] pt-4 md:border-t-0 md:border-l md:pt-0 md:pl-5">
+        <div className="text-xs font-semibold text-[#e7cba0]">
+          Lavthængende frugter
+        </div>
+        <ul className="space-y-2 text-xs leading-relaxed text-[#b5aa9e]">
+          {fruits.slice(0, 4).map((tip, idx) => (
+            <li
+              key={idx}
+              className="rounded-lg border border-[#2a2420] bg-[#181513] px-3 py-2"
+            >
+              {tip}
+            </li>
+          ))}
+        </ul>
       </div>
     </div>
   );
