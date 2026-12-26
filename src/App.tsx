@@ -117,6 +117,20 @@ function stripStalePointsSuffix(title: string): string {
     .trim();
 }
 
+function getCommanderArtUrl(name?: string): string | null {
+  if (!name) return null;
+  const clean = name.split(' // ')[0].trim();
+  if (!clean) return null;
+  return `https://api.scryfall.com/cards/named?exact=${encodeURIComponent(
+    clean
+  )}&format=image&version=art_crop`;
+}
+
+function getBuildCommanderName(b: SavedDeckBuild): string | undefined {
+  const cmd = (b.basePreconEntries || []).find((e) => e.isCommander);
+  return cmd?.name;
+}
+
 export default function App() {
   // Always start calmly at Step 1 ("1. Vælg Deck"), unless opening a shared link!
   const [step, setStep] = useState<'decks' | 'build' | 'full'>('decks');
@@ -1792,26 +1806,37 @@ export default function App() {
                       (s: number, n: number) => s + n,
                       0
                     );
+                    const cmdArt = getCommanderArtUrl(getBuildCommanderName(b));
                     return (
                       <div
                         key={b.id}
                         className="flex flex-col justify-between rounded-xl border border-[#2e2823] bg-[#1e1a17] p-4 transition hover:border-[#453b33]"
                       >
-                        <div>
-                          <div className="flex items-start justify-between gap-2">
-                            <h3 className="truncate text-sm font-semibold text-[#f3efe9]">
-                              {stripStalePointsSuffix(b.name)}
-                            </h3>
-                            <span className="shrink-0 rounded-md bg-[#2a231e] px-2 py-0.5 font-mono text-xs text-[#e7cba0]">
-                              {(b.pointsUsedSnapshot ?? 0).toFixed(1)} / {b.budgetLimit} pt
-                            </span>
+                        <div className="flex items-start gap-3">
+                          {cmdArt && (
+                            <img
+                              src={cmdArt}
+                              alt=""
+                              loading="lazy"
+                              className="h-14 w-16 shrink-0 rounded-lg border border-[#3a322c] bg-[#151210] object-cover"
+                            />
+                          )}
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-start justify-between gap-2">
+                              <h3 className="truncate text-sm font-semibold text-[#f3efe9]">
+                                {stripStalePointsSuffix(b.name)}
+                              </h3>
+                              <span className="shrink-0 rounded-md bg-[#2a231e] px-2 py-0.5 font-mono text-xs text-[#e7cba0]">
+                                {(b.pointsUsedSnapshot ?? 0).toFixed(1)} / {b.budgetLimit} pt
+                              </span>
+                            </div>
+                            <p className="mt-1 truncate text-xs text-[#9c9186]">
+                              {b.selectedPreconTitle}
+                            </p>
+                            <p className="mt-1 text-[11px] text-[#786e65]">
+                              +{upgCnt} nye kort · -{cutCnt} taget ud
+                            </p>
                           </div>
-                          <p className="mt-1 truncate text-xs text-[#9c9186]">
-                            {b.selectedPreconTitle}
-                          </p>
-                          <p className="mt-1 text-[11px] text-[#786e65]">
-                            +{upgCnt} nye kort · -{cutCnt} taget ud
-                          </p>
                         </div>
 
                         <div className="mt-4 flex items-center gap-2 pt-2 border-t border-[#27221e]">
@@ -1851,30 +1876,43 @@ export default function App() {
                   </h2>
                 </div>
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                  {leagueBuilds.map((b) => (
-                    <div
-                      key={b.id}
-                      onClick={() => handleLoadSavedBuild(b, 'full', true)}
-                      className="cursor-pointer rounded-xl border border-[#2a2420] bg-[#1c1815] p-4 transition hover:border-[#453b33]"
-                    >
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="min-w-0">
-                          <div className="truncate text-sm font-semibold text-[#e7e2dc]">
-                            {stripStalePointsSuffix(b.name)}
+                  {leagueBuilds.map((b) => {
+                    const cmdArt = getCommanderArtUrl(getBuildCommanderName(b));
+                    return (
+                      <div
+                        key={b.id}
+                        onClick={() => handleLoadSavedBuild(b, 'full', true)}
+                        className="flex cursor-pointer items-center gap-3 rounded-xl border border-[#2a2420] bg-[#1c1815] p-3.5 transition hover:border-[#453b33]"
+                      >
+                        {cmdArt && (
+                          <img
+                            src={cmdArt}
+                            alt=""
+                            loading="lazy"
+                            className="h-14 w-16 shrink-0 rounded-lg border border-[#3a322c] bg-[#151210] object-cover"
+                          />
+                        )}
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0">
+                              <div className="truncate text-sm font-semibold text-[#e7e2dc]">
+                                {stripStalePointsSuffix(b.name)}
+                              </div>
+                              <div className="text-xs text-[#c6a36e]">
+                                {b.player || 'Spiller'}
+                              </div>
+                            </div>
+                            <span className="shrink-0 font-mono text-xs text-[#a89e93]">
+                              {(b.pointsUsedSnapshot ?? 0).toFixed(1)} / {b.budgetLimit} pt
+                            </span>
                           </div>
-                          <div className="text-xs text-[#c6a36e]">
-                            {b.player || 'Spiller'}
+                          <div className="mt-1 truncate text-xs text-[#8c8278]">
+                            Base: {b.selectedPreconTitle}
                           </div>
                         </div>
-                        <span className="shrink-0 font-mono text-xs text-[#a89e93]">
-                          {(b.pointsUsedSnapshot ?? 0).toFixed(1)} / {b.budgetLimit} pt
-                        </span>
                       </div>
-                      <div className="mt-1.5 truncate text-xs text-[#8c8278]">
-                        Base: {b.selectedPreconTitle}
-                      </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               </section>
             )}
@@ -1953,30 +1991,41 @@ export default function App() {
               </div>
 
               <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
-                {filteredPrecons.map((p) => (
-                  <button
-                    key={p.id}
-                    onClick={() => selectOfficialPrecon(p)}
-                    className="flex flex-col items-start justify-between rounded-xl border border-[#2a2420] bg-[#1e1a17] p-3.5 text-left transition hover:border-[#524436] hover:bg-[#231e1a]"
-                  >
-                    <div className="w-full">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="truncate text-sm font-semibold text-[#f3efe9]">
-                          {p.name}
-                        </span>
-                        <span className="shrink-0 text-[11px] text-[#786e65]">
-                          {p.date.slice(0, 4)}
-                        </span>
+                {filteredPrecons.map((p) => {
+                  const cmdArt = getCommanderArtUrl(p.commanders[0]);
+                  return (
+                    <button
+                      key={p.id}
+                      onClick={() => selectOfficialPrecon(p)}
+                      className="flex items-center gap-3 rounded-xl border border-[#2a2420] bg-[#1e1a17] p-3 text-left transition hover:border-[#524436] hover:bg-[#231e1a]"
+                    >
+                      {cmdArt && (
+                        <img
+                          src={cmdArt}
+                          alt={p.commanders[0] || p.name}
+                          loading="lazy"
+                          className="h-14 w-16 shrink-0 rounded-lg border border-[#3a322c] bg-[#151210] object-cover"
+                        />
+                      )}
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="truncate text-sm font-semibold text-[#f3efe9]">
+                            {p.name}
+                          </span>
+                          <span className="shrink-0 text-[11px] text-[#786e65]">
+                            {p.date.slice(0, 4)}
+                          </span>
+                        </div>
+                        <div className="mt-0.5 truncate text-xs text-[#c6a36e]">
+                          {p.commanders.join(' & ') || 'Commander'}
+                        </div>
+                        <div className="mt-1 truncate text-[11px] text-[#786e65]">
+                          {p.set}
+                        </div>
                       </div>
-                      <div className="mt-1 truncate text-xs text-[#c6a36e]">
-                        {p.commanders.join(' & ') || 'Commander'}
-                      </div>
-                    </div>
-                    <div className="mt-2 truncate text-[11px] text-[#786e65]">
-                      {p.set}
-                    </div>
-                  </button>
-                ))}
+                    </button>
+                  );
+                })}
               </div>
             </section>
           </div>
