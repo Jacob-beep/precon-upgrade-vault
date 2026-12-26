@@ -63,6 +63,12 @@ import {
   getHighResScryfallPng,
   openHighResProxyPrintWindow,
 } from './services/proxyPrintService';
+import {
+  CommanderEdhrecOverview,
+  CommanderThemeTag,
+  fetchCommanderThemesAndSynergy,
+  fetchEdhrecThemeCardNames,
+} from './services/edhrecService';
 
 interface PreconDefinition {
   id: string;
@@ -386,7 +392,12 @@ export default function App() {
   >('type');
   const [inlineSearchQuery, setInlineSearchQuery] = useState('');
   const [inlineSearchResults, setInlineSearchResults] = useState<EngineCardInput[]>([]);
+  const [inlineSearchLabel, setInlineSearchLabel] = useState<string | null>(null);
   const [isInlineSearching, setIsInlineSearching] = useState(false);
+  const [commanderEdhrec, setCommanderEdhrec] =
+    useState<CommanderEdhrecOverview | null>(null);
+  const [previewEdhrec, setPreviewEdhrec] =
+    useState<CommanderEdhrecOverview | null>(null);
   const [pendingApprovalNames, setPendingApprovalNames] = useState<Set<string>>(
     () => new Set()
   );
@@ -632,6 +643,33 @@ export default function App() {
     saveModalName,
     savePlayerName,
   ]);
+
+  // Automatically load official EDHREC themes + synergy cards for the active deck's commander(s)
+  useEffect(() => {
+    const cmdNames = basePreconEntries
+      .filter((e) => e.isCommander)
+      .map((e) => e.name);
+    if (cmdNames.length === 0) {
+      setCommanderEdhrec(null);
+      return;
+    }
+    let cancelled = false;
+    const resolvedList = basePreconEntries.map((e) => ({
+      count: e.count,
+      card:
+        resolvedPreconCards.get(e.name.toLowerCase()) || getCachedCard(e.name),
+    }));
+    fetchCommanderThemesAndSynergy(
+      cmdNames,
+      basePreconEntries.map((e) => e.name),
+      resolvedList
+    ).then((res) => {
+      if (!cancelled) setCommanderEdhrec(res);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [basePreconEntries, resolvedPreconCards]);
 
   // Instant client-side 2-card combo check
   useEffect(() => {
@@ -1063,13 +1101,15 @@ export default function App() {
 
   async function handleInlineDeckSearch(
     e?: React.FormEvent,
-    overrideQuery?: string
+    overrideQuery?: string,
+    label?: string
   ) {
     if (e) e.preventDefault();
     const q = (overrideQuery ?? inlineSearchQuery).trim();
     if (!q) return;
     setIsInlineSearching(true);
     setShopError(null);
+    setInlineSearchLabel(label || null);
     try {
       const results = await searchScryfallCards(
         q,
@@ -1080,6 +1120,63 @@ export default function App() {
       setInlineSearchResults(results.slice(0, 18));
     } catch (err: any) {
       setShopError(err?.message || 'Kunne ikke søge i Scryfall');
+      setInlineSearchResults([]);
+    } finally {
+      setIsInlineSearching(false);
+    }
+  }
+
+  async function handleSelectCommanderTheme(tag: CommanderThemeTag | 'high-synergy') {
+    if (!commanderEdhrec) return;
+    setIsInlineSearching(true);
+    setShopError(null);
+
+    try {
+      if (tag === 'high-synergy') {
+        setInlineSearchLabel('EDHREC: Højeste Synergi til din commander');
+        const names =
+          commanderEdhrec.highSynergyNames.length > 0
+            ? commanderEdhrec.highSynergyNames.slice(0, 18)
+            : commanderEdhrec.topCardNames.slice(0, 18);
+        const map = await resolveCardsByNames(names);
+        const cards: EngineCardInput[] = [];
+        for (const n of names) {
+          const c = map.get(n.toLowerCase()) || getCachedCard(n);
+          if (c) cards.push(c);
+        }
+        setInlineSearchResults(cards);
+        return;
+      }
+
+      setInlineSearchLabel(`Tema: ${tag.label}`);
+      if (tag.slug && commanderEdhrec.commanderSlug && commanderEdhrec.source === 'edhrec') {
+        const names = await fetchEdhrecThemeCardNames(
+          commanderEdhrec.commanderSlug,
+          tag.slug,
+          basePreconEntries.map((e) => e.name)
+        );
+        if (names.length > 0) {
+          const slice = names.slice(0, 18);
+          const map = await resolveCardsByNames(slice);
+          const cards: EngineCardInput[] = [];
+          for (const n of slice) {
+            const c = map.get(n.toLowerCase()) || getCachedCard(n);
+            if (c) cards.push(c);
+          }
+          setInlineSearchResults(cards);
+          return;
+        }
+      }
+
+      // Fallback Scryfall query for brand-new commanders not yet indexed on EDHREC
+      const fallbackQ = tag.scryfallQuery || `o:"${tag.label}"`;
+      const results = await searchScryfallCards(
+        fallbackQ,
+        commanderColorIdentity.length > 0 ? commanderColorIdentity : undefined
+      );
+      setInlineSearchResults(results.slice(0, 18));
+    } catch (err: any) {
+      setShopError(err?.message || 'Kunne ikke hente tema-forslag');
       setInlineSearchResults([]);
     } finally {
       setIsInlineSearching(false);
@@ -1267,6 +1364,12 @@ export default function App() {
   function openPreconPreview(p: PreconDefinition) {
     setPreviewPrecon(p);
     setPreviewPreconCards(new Map());
+    setPreviewEdhrec(null);
+    fetchCommanderThemesAndSynergy(
+      p.commanders,
+      p.cards.map((c) => c.name),
+      p.cards.map((c) => ({ count: c.count, card: getCachedCard(c.name) }))
+    ).then(setPreviewEdhrec);
     const missing = p.cards
       .map((c) => c.name)
       .filter((n) => !getCachedCard(n));
@@ -1289,6 +1392,14 @@ export default function App() {
       });
       setPreviewPreconCards(m);
       setIsLoadingPreviewPrecon(false);
+      fetchCommanderThemesAndSynergy(
+        p.commanders,
+        p.cards.map((c) => c.name),
+        p.cards.map((c) => ({
+          count: c.count,
+          card: m.get(c.name.toLowerCase()) || getCachedCard(c.name),
+        }))
+      ).then(setPreviewEdhrec);
     });
   }
 
@@ -2450,6 +2561,7 @@ export default function App() {
                       onClick={() => {
                         setInlineSearchResults([]);
                         setInlineSearchQuery('');
+                        setInlineSearchLabel(null);
                       }}
                       className="inline-flex items-center gap-1 rounded-lg border border-[#332c26] bg-[#181513] px-2.5 py-2 text-xs text-[#9c9186] hover:text-[#f3efe9]"
                     >
@@ -2468,6 +2580,52 @@ export default function App() {
                   )}
                 </form>
 
+                {/* Commander-Specific Theme & Synergy Tags (Official EDHREC + Deterministic Deck Fallback) */}
+                {commanderEdhrec &&
+                  (commanderEdhrec.themes.length > 0 ||
+                    commanderEdhrec.highSynergyNames.length > 0) && (
+                    <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-[#2a241f] bg-[#181513] px-2.5 py-2 text-xs">
+                      <span className="mr-1 text-[11px] font-medium text-[#c6a36e]">
+                        Deckets temaer:
+                      </span>
+                      {commanderEdhrec.highSynergyNames.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => handleSelectCommanderTheme('high-synergy')}
+                          className={`rounded-md border px-2.5 py-1 text-[11px] font-medium transition ${
+                            inlineSearchLabel?.startsWith('EDHREC:')
+                              ? 'border-[#c6a36e] bg-[#2c241b] text-[#f3efe9]'
+                              : 'border-[#4a3e32] bg-[#241e18] text-[#e7cba0] hover:border-[#c6a36e]'
+                          }`}
+                        >
+                          ★ Højeste Synergi
+                        </button>
+                      )}
+                      {commanderEdhrec.themes.map((t) => {
+                        const active = inlineSearchLabel === `Tema: ${t.label}`;
+                        return (
+                          <button
+                            key={t.label}
+                            type="button"
+                            onClick={() => handleSelectCommanderTheme(t)}
+                            className={`rounded-md border px-2.5 py-1 text-[11px] transition ${
+                              active
+                                ? 'border-[#c6a36e] bg-[#2c241b] font-medium text-[#f3efe9]'
+                                : 'border-[#332c26] bg-[#1e1a17] text-[#d6cec5] hover:border-[#5e4e3e] hover:text-[#f3efe9]'
+                            }`}
+                          >
+                            {t.label}
+                            {t.deckCount ? (
+                              <span className="ml-1 font-mono text-[10px] text-[#8c8278]">
+                                ({t.deckCount})
+                              </span>
+                            ) : null}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+
                 {/* Quick Search Chips + Commander Color Identity Filter */}
                 <div className="flex flex-wrap items-center gap-1.5 text-xs">
                   {QUICK_SEARCH_PRESETS.map((preset) => (
@@ -2476,7 +2634,11 @@ export default function App() {
                       type="button"
                       onClick={() => {
                         setInlineSearchQuery(preset.query);
-                        handleInlineDeckSearch(undefined, preset.query);
+                        handleInlineDeckSearch(
+                          undefined,
+                          preset.query,
+                          `Filter: ${preset.label}`
+                        );
                       }}
                       className="rounded-lg border border-[#2c2622] bg-[#181513] px-2.5 py-1 text-[11px] text-[#a89e93] transition hover:border-[#453b33] hover:text-[#f3efe9]"
                     >
@@ -2506,30 +2668,37 @@ export default function App() {
                 )}
 
                 {inlineSearchResults.length > 0 && (
-                  <div className="grid grid-cols-1 gap-1.5 pt-1 sm:grid-cols-2 lg:grid-cols-3">
-                    {inlineSearchResults.map((card) => {
-                      const val = evaluateCardValue(card, engineConfig, false);
-                      const alreadyInPrecon = basePreconEntries.some((e) =>
-                        sameCardName(e.name, card.name)
-                      );
-                      return (
-                        <button
-                          key={card.name}
-                          type="button"
-                          onClick={() => setInspectedCard(card)}
-                          className="flex items-center justify-between gap-2 rounded-lg border border-[#2e2823] bg-[#181513] px-3 py-2 text-left text-xs transition hover:border-[#c6a36e] hover:bg-[#221d18]"
-                        >
-                          <span className="truncate font-medium text-[#f3efe9]">
-                            {card.name}
-                          </span>
-                          <span className="shrink-0 font-mono text-[11px] text-[#e7cba0]">
-                            {alreadyInPrecon && !val.isBasicLand
-                              ? 'I precon (0 pt)'
-                              : `${val.points.toFixed(1)} pt · Vis`}
-                          </span>
-                        </button>
-                      );
-                    })}
+                  <div className="space-y-1.5 pt-1">
+                    {inlineSearchLabel && (
+                      <div className="text-[11px] text-[#b5aa9e]">
+                        Viser forslag for <strong className="text-[#e7cba0]">{inlineSearchLabel}</strong> — klik på et kort for at læse det og tilføje:
+                      </div>
+                    )}
+                    <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2 lg:grid-cols-3">
+                      {inlineSearchResults.map((card) => {
+                        const val = evaluateCardValue(card, engineConfig, false);
+                        const alreadyInPrecon = basePreconEntries.some((e) =>
+                          sameCardName(e.name, card.name)
+                        );
+                        return (
+                          <button
+                            key={card.name}
+                            type="button"
+                            onClick={() => setInspectedCard(card)}
+                            className="flex items-center justify-between gap-2 rounded-lg border border-[#2e2823] bg-[#181513] px-3 py-2 text-left text-xs transition hover:border-[#c6a36e] hover:bg-[#221d18]"
+                          >
+                            <span className="truncate font-medium text-[#f3efe9]">
+                              {card.name}
+                            </span>
+                            <span className="shrink-0 font-mono text-[11px] text-[#e7cba0]">
+                              {alreadyInPrecon && !val.isBasicLand
+                                ? 'I precon (0 pt)'
+                                : `${val.points.toFixed(1)} pt · Vis`}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
                 )}
               </div>
@@ -2814,6 +2983,26 @@ export default function App() {
                   <p className="text-sm leading-relaxed text-[#d6cec5]">
                     {analysis.summary}
                   </p>
+                  {previewEdhrec && previewEdhrec.themes.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                      <span className="mr-1 text-[11px] font-medium text-[#c6a36e]">
+                        Populære temaer:
+                      </span>
+                      {previewEdhrec.themes.map((t) => (
+                        <span
+                          key={t.label}
+                          className="rounded-md border border-[#332c26] bg-[#181513] px-2.5 py-0.5 text-[11px] text-[#e7e2dc]"
+                        >
+                          {t.label}
+                          {t.deckCount ? (
+                            <span className="ml-1 font-mono text-[10px] text-[#8c8278]">
+                              ({t.deckCount})
+                            </span>
+                          ) : null}
+                        </span>
+                      ))}
+                    </div>
+                  )}
                   {analysis.loaded && (
                     <div className="grid grid-cols-2 gap-2 pt-2 sm:grid-cols-5">
                       {[
