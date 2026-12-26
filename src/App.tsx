@@ -1163,7 +1163,7 @@ export default function App() {
     if (p.commanders.length > 0) {
       resolveCardsByNames(p.commanders).then((map) => setResolvedPreconCards(map));
     }
-    setStep('build');
+    setStep('full');
   }
 
   async function handleLoadCustomPrecon(fromArchidekt = false) {
@@ -1178,7 +1178,7 @@ export default function App() {
         setCart([]);
         setCuts({});
         setCustomPreconUrl('');
-        setStep('build');
+        setStep('full');
       } else if (customPreconInput.trim()) {
         const entries = parseDecklistText(customPreconInput);
         if (entries.length === 0) return;
@@ -1192,7 +1192,7 @@ export default function App() {
         setCart([]);
         setCuts({});
         setCustomPreconInput('');
-        setStep('build');
+        setStep('full');
       }
     } catch (err: any) {
       alert(err.message || 'Kunne ikke indlæse precon');
@@ -1327,7 +1327,7 @@ export default function App() {
     setViewingFriendOwner(null);
     setActiveBuildId(null);
     setSaveModalName(`${stripStalePointsSuffix(saveModalName || selectedPreconTitle)} (Kopi fra ${owner})`);
-    setStep('build');
+    setStep('full');
     notify('Oprettede din egen kopi — du kan nu frit tilpasse og gemme den!');
   }
 
@@ -1355,7 +1355,7 @@ export default function App() {
     setCuts(build.cuts || {});
     setEngineConfig({ ...DEFAULT_ENGINE_CONFIG, ...(build.engineConfig || {}) });
     setResolvedPreconCards(new Map());
-    setStep(isMine ? targetStep : 'full');
+    setStep('full');
   }
 
   function handleDeleteSavedBuild(id: string) {
@@ -1374,6 +1374,12 @@ export default function App() {
         loginUsernameInput,
         loginPinInput
       );
+      if (
+        viewingFriendOwner &&
+        viewingFriendOwner.toLowerCase() === session.username.toLowerCase()
+      ) {
+        setViewingFriendOwner(null);
+      }
       setUserSession(session);
       setSavePlayerName(session.username);
       setShowLoginModal(false);
@@ -1892,15 +1898,10 @@ export default function App() {
                   },
                 ]
               : [
-                  { id: 'decks', label: '1. Vælg Deck' },
-                  {
-                    id: 'build',
-                    label: '2. Opgradér',
-                    disabled: basePreconEntries.length === 0 && cart.length === 0,
-                  },
+                  { id: 'decks', label: 'Decks' },
                   {
                     id: 'full',
-                    label: `3. Færdigt Deck${
+                    label: `Mit Deck${
                       currentDeckCount > 0 ? ` (${currentDeckCount})` : ''
                     }`,
                     disabled: basePreconEntries.length === 0 && cart.length === 0,
@@ -2068,7 +2069,7 @@ export default function App() {
                   </div>
                   <div className="flex items-center gap-2">
                     <button
-                      onClick={() => setStep('build')}
+                      onClick={() => setStep('full')}
                       className="rounded-lg bg-[#c6a36e] px-4 py-2 text-xs font-semibold text-[#181513] hover:bg-[#d4b37f]"
                     >
                       Fortsæt opgradering →
@@ -3000,15 +3001,54 @@ export default function App() {
                               </span>
                             ) : (
                               <span
-                                className={`shrink-0 font-mono text-[11px] ${
-                                  item.isUpgrade
-                                    ? 'text-[#e7cba0]'
-                                    : 'text-[#6e655d]'
-                                }`}
+                                className="flex shrink-0 items-center gap-1.5"
+                                onClick={(e) => e.stopPropagation()}
                               >
-                                {item.isUpgrade
-                                  ? `${item.pointsCost.toFixed(1)} pt`
-                                  : '0 pt'}
+                                <span
+                                  className={`font-mono text-[11px] ${
+                                    item.isUpgrade
+                                      ? 'text-[#e7cba0]'
+                                      : 'text-[#6e655d]'
+                                  }`}
+                                >
+                                  {item.isUpgrade
+                                    ? `${item.pointsCost.toFixed(1)} pt`
+                                    : '0 pt'}
+                                </span>
+                                {!viewingFriendOwner &&
+                                  (item.isUpgrade ? (
+                                    <button
+                                      onClick={() =>
+                                        updateCartCount(item.name, -1)
+                                      }
+                                      className="rounded border border-[#573a32] px-1.5 py-0.5 text-[10px] text-[#e09f94] hover:bg-[#3a2520]"
+                                    >
+                                      Fjern
+                                    </button>
+                                  ) : (
+                                    !item.isCommander && (
+                                      <button
+                                        onClick={() => {
+                                          const baseEntry =
+                                            basePreconEntries.find(
+                                              (e) =>
+                                                e.name.toLowerCase() ===
+                                                item.name.toLowerCase()
+                                            );
+                                          if (baseEntry) {
+                                            togglePreconCut(
+                                              baseEntry.name,
+                                              baseEntry.count,
+                                              baseEntry.isCommander
+                                            );
+                                          }
+                                        }}
+                                        className="rounded px-1.5 py-0.5 text-[10px] text-[#8c8278] hover:bg-[#2c2520] hover:text-[#f3efe9]"
+                                      >
+                                        Tag ud
+                                      </button>
+                                    )
+                                  ))}
                               </span>
                             )}
                           </li>
