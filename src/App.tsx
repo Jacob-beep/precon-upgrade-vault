@@ -1162,7 +1162,7 @@ export default function App() {
     if (p.commanders.length > 0) {
       resolveCardsByNames(p.commanders).then((map) => setResolvedPreconCards(map));
     }
-    setStep('build');
+    setStep('full');
   }
 
   async function handleLoadCustomPrecon(fromArchidekt = false) {
@@ -1177,7 +1177,7 @@ export default function App() {
         setCart([]);
         setCuts({});
         setCustomPreconUrl('');
-        setStep('build');
+        setStep('full');
       } else if (customPreconInput.trim()) {
         const entries = parseDecklistText(customPreconInput);
         if (entries.length === 0) return;
@@ -1191,7 +1191,7 @@ export default function App() {
         setCart([]);
         setCuts({});
         setCustomPreconInput('');
-        setStep('build');
+        setStep('full');
       }
     } catch (err: any) {
       alert(err.message || 'Kunne ikke indlæse precon');
@@ -1326,7 +1326,7 @@ export default function App() {
     setViewingFriendOwner(null);
     setActiveBuildId(null);
     setSaveModalName(`${stripStalePointsSuffix(saveModalName || selectedPreconTitle)} (Kopi fra ${owner})`);
-    setStep('build');
+    setStep('full');
     notify('Oprettede din egen kopi — du kan nu frit tilpasse og gemme den!');
   }
 
@@ -1354,7 +1354,7 @@ export default function App() {
     setCuts(build.cuts || {});
     setEngineConfig({ ...DEFAULT_ENGINE_CONFIG, ...(build.engineConfig || {}) });
     setResolvedPreconCards(new Map());
-    setStep(isMine ? targetStep : 'full');
+    setStep('full');
   }
 
   function handleDeleteSavedBuild(id: string) {
@@ -1882,13 +1882,8 @@ export default function App() {
               : [
                   { id: 'decks', label: '1. Vælg Deck' },
                   {
-                    id: 'build',
-                    label: '2. Opgradér',
-                    disabled: basePreconEntries.length === 0 && cart.length === 0,
-                  },
-                  {
                     id: 'full',
-                    label: `3. Færdigt Deck${
+                    label: `2. Opgradér Deck${
                       currentDeckCount > 0 ? ` (${currentDeckCount})` : ''
                     }`,
                     disabled: basePreconEntries.length === 0 && cart.length === 0,
@@ -2056,7 +2051,7 @@ export default function App() {
                   </div>
                   <div className="flex items-center gap-2">
                     <button
-                      onClick={() => setStep('build')}
+                      onClick={() => setStep('full')}
                       className="rounded-lg bg-[#c6a36e] px-4 py-2 text-xs font-semibold text-[#181513] hover:bg-[#d4b37f]"
                     >
                       Fortsæt opgradering →
