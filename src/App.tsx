@@ -131,6 +131,154 @@ function getBuildCommanderName(b: SavedDeckBuild): string | undefined {
   return cmd?.name;
 }
 
+function buildPreconStrategySummary(
+  precon: PreconDefinition,
+  resolved: Map<string, EngineCardInput>
+) {
+  let lands = 0;
+  let creatures = 0;
+  let instants = 0;
+  let sorceries = 0;
+  let artifacts = 0;
+  let enchantments = 0;
+  let planeswalkers = 0;
+  let cmcSum = 0;
+  let cmcCount = 0;
+
+  let rampSignals = 0;
+  let drawSignals = 0;
+  let removalSignals = 0;
+  let graveyardSignals = 0;
+  let tokenSignals = 0;
+  let counterSignals = 0;
+  let burnSignals = 0;
+
+  for (const entry of precon.cards) {
+    const c =
+      resolved.get(entry.name.toLowerCase()) || getCachedCard(entry.name);
+    if (!c) continue;
+    const tl = (c.type_line || '').toLowerCase();
+    const ot = (c.oracle_text || '').toLowerCase();
+
+    if (tl.includes('land')) lands += entry.count;
+    else {
+      cmcSum += (c.cmc || 0) * entry.count;
+      cmcCount += entry.count;
+      if (tl.includes('creature')) creatures += entry.count;
+      else if (tl.includes('instant')) instants += entry.count;
+      else if (tl.includes('sorcery')) sorceries += entry.count;
+      else if (tl.includes('artifact')) artifacts += entry.count;
+      else if (tl.includes('enchantment')) enchantments += entry.count;
+      else if (tl.includes('planeswalker')) planeswalkers += entry.count;
+    }
+
+    if (ot.includes('add {') || ot.includes('search your library for a') && ot.includes('land')) {
+      if (!tl.includes('land')) rampSignals += entry.count;
+    }
+    if (ot.includes('draw a card') || ot.includes('draw two') || ot.includes('draw x') || ot.includes('draw cards')) {
+      drawSignals += entry.count;
+    }
+    if (ot.includes('destroy target') || ot.includes('exile target') || ot.includes('counter target') || ot.includes('destroy all')) {
+      removalSignals += entry.count;
+    }
+    if (ot.includes('graveyard') || ot.includes('return target') && ot.includes('from your graveyard')) {
+      graveyardSignals += entry.count;
+    }
+    if (ot.includes('create a') || ot.includes('token')) {
+      tokenSignals += entry.count;
+    }
+    if (ot.includes('+1/+1 counter')) {
+      counterSignals += entry.count;
+    }
+    if (ot.includes('deals') && ot.includes('damage')) {
+      burnSignals += entry.count;
+    }
+  }
+
+  const avgCmc = cmcCount > 0 ? cmcSum / cmcCount : 0;
+  const spells = instants + sorceries;
+  const nonCreaturePerms = artifacts + enchantments + planeswalkers;
+
+  const themes: string[] = [];
+  if (creatures >= 28) themes.push('tungt creature-fokus');
+  if (artifacts >= 14) themes.push('artifact-synergi');
+  if (enchantments >= 12) themes.push('enchantment-synergi');
+  if (spells >= 18) themes.push('spell-slinging / interaktion');
+  if (tokenSignals >= 10) themes.push('token-produktion');
+  if (graveyardSignals >= 10) themes.push('graveyard-value');
+  if (counterSignals >= 8) themes.push('+1/+1 counters');
+  if (burnSignals >= 8) themes.push('direkte skade / aggression');
+
+  const summary =
+    cmcCount === 0
+      ? `Indlæser kortdata for at beregne en fuld analyse af "${precon.name}"...`
+      : `Et ${precon.set}-deck ledet af ${precon.commanders.join(' & ') || 'din commander'} med en gennemsnitlig mana-pris på ${avgCmc.toFixed(2)} og ${lands} lands. Decket læner sig primært op ad ${
+          themes.length > 0 ? themes.slice(0, 3).join(', ') : 'en balanceret midrange-spillestil'
+        }.`;
+
+  const directions: { title: string; detail: string }[] = [];
+
+  if (avgCmc >= 3.4) {
+    directions.push({
+      title: 'Hurtigere start & lavere mana-kurve',
+      detail: 'Skær de tungeste top-end kort fra og gå mod mere tempo, billigere ramp og et mere ensartet tidligt spil.',
+    });
+  }
+  if (rampSignals < 9) {
+    directions.push({
+      title: 'Stærkere mana-base & acceleration',
+      detail: 'Fokusér på at stabilisere farverne og få commander hurtigere på bordet i de første ture.',
+    });
+  }
+  if (removalSignals < 9) {
+    directions.push({
+      title: 'Mere interaktion & kontrol',
+      detail: 'Giv decket flere svar på modstandernes trusler og board wipes, så du kan styre tempoet ved bordet.',
+    });
+  }
+  if (drawSignals < 9) {
+    directions.push({
+      title: 'Bedre korttræk & value-motor',
+      detail: 'Byg en mere driftssikker motor, der holder hånden fuld og forhindrer decket i at løbe tør for gas.',
+    });
+  }
+  if (tokenSignals >= 10 || creatures >= 30) {
+    directions.push({
+      title: 'Go-wide / aggressiv board-kontrol',
+      detail: 'Skru op for antallet af trusler på bordet og find klare finishers, der kan afgøre spillet hurtigt.',
+    });
+  }
+  if (graveyardSignals >= 10) {
+    directions.push({
+      title: 'Rekursion & graveyard-engine',
+      detail: 'Udnyt gravpladsen som en ekstra hånd, så modstandernes removal ikke stopper din plan.',
+    });
+  }
+  if (spells >= 18) {
+    directions.push({
+      title: 'Spell-tempo & reaktivt spil',
+      detail: 'Hold mana åben i modstandernes ture og straf deres spil, før du selv lukker kampen.',
+    });
+  }
+  if (directions.length < 3) {
+    directions.push({
+      title: 'Skarpere fokus omkring commander',
+      detail: 'Fjern de spredte side-temaer fra preconen og ret alle kort mod én tydelig spilplan.',
+    });
+  }
+
+  return {
+    loaded: cmcCount > 0,
+    lands,
+    creatures,
+    spells,
+    nonCreaturePerms,
+    avgCmc,
+    summary,
+    directions: directions.slice(0, 4),
+  };
+}
+
 export default function App() {
   // Always start calmly at Step 1 ("1. Vælg Deck"), unless opening a shared link!
   const [step, setStep] = useState<'decks' | 'build' | 'full'>('decks');
@@ -219,6 +367,13 @@ export default function App() {
     'categories'
   );
   const [showStatsPanel, setShowStatsPanel] = useState(true);
+  const [previewPrecon, setPreviewPrecon] = useState<PreconDefinition | null>(
+    null
+  );
+  const [previewPreconCards, setPreviewPreconCards] = useState<
+    Map<string, EngineCardInput>
+  >(new Map());
+  const [isLoadingPreviewPrecon, setIsLoadingPreviewPrecon] = useState(false);
   const [fullDeckSort, setFullDeckSort] = useState<
     'new' | 'points' | 'cmc' | 'name'
   >('new');
@@ -1063,6 +1218,34 @@ export default function App() {
     setCuts({});
     setActiveBuildId(null);
     setSaveModalName('');
+  }
+
+  function openPreconPreview(p: PreconDefinition) {
+    setPreviewPrecon(p);
+    setPreviewPreconCards(new Map());
+    const missing = p.cards
+      .map((c) => c.name)
+      .filter((n) => !getCachedCard(n));
+    if (missing.length === 0) {
+      const m = new Map<string, EngineCardInput>();
+      p.cards.forEach((c) => {
+        const cached = getCachedCard(c.name);
+        if (cached) m.set(c.name.toLowerCase(), cached);
+      });
+      setPreviewPreconCards(m);
+      return;
+    }
+    setIsLoadingPreviewPrecon(true);
+    resolveCardsByNames(missing).then((fetched) => {
+      const m = new Map<string, EngineCardInput>();
+      p.cards.forEach((c) => {
+        const val =
+          fetched.get(c.name.toLowerCase()) || getCachedCard(c.name);
+        if (val) m.set(c.name.toLowerCase(), val);
+      });
+      setPreviewPreconCards(m);
+      setIsLoadingPreviewPrecon(false);
+    });
   }
 
   function handleNavigateToStep(nextStep: 'decks' | 'build' | 'full') {
@@ -2013,7 +2196,7 @@ export default function App() {
                   return (
                     <button
                       key={p.id}
-                      onClick={() => selectOfficialPrecon(p)}
+                      onClick={() => openPreconPreview(p)}
                       className="group overflow-hidden rounded-2xl border border-[#2a2420] bg-[#1e1a17] text-left transition-all duration-200 hover:-translate-y-0.5 hover:border-[#8c7048] hover:shadow-xl hover:shadow-black/50"
                     >
                       <div className="relative h-36 w-full overflow-hidden bg-[#151210]">
@@ -2595,6 +2778,194 @@ export default function App() {
           </div>
         </div>
       )}
+
+      {/* =========================================================
+          PRECON PREVIEW MODAL: ARTWORK + ANALYSE + STRATEGI + DECKLISTE
+         ========================================================= */}
+      {previewPrecon && (() => {
+        const analysis = buildPreconStrategySummary(
+          previewPrecon,
+          previewPreconCards
+        );
+        const cmdArt = getCommanderArtUrl(previewPrecon.commanders[0]);
+        const sortedCards = [...previewPrecon.cards].sort((a, b) => {
+          const aCmd = previewPrecon.commanders.some(
+            (c) => c.toLowerCase() === a.name.toLowerCase()
+          );
+          const bCmd = previewPrecon.commanders.some(
+            (c) => c.toLowerCase() === b.name.toLowerCase()
+          );
+          if (aCmd !== bCmd) return aCmd ? -1 : 1;
+          return a.name.localeCompare(b.name);
+        });
+
+        return (
+          <div
+            onClick={() => setPreviewPrecon(null)}
+            className="fixed inset-0 z-40 flex items-center justify-center overflow-y-auto bg-black/80 p-4 backdrop-blur-xs"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="my-auto flex max-h-[90vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-[#3a322c] bg-[#1e1a17] shadow-2xl"
+            >
+              {/* Lush Commander Art Header */}
+              <div className="relative h-44 shrink-0 overflow-hidden bg-[#151210]">
+                {cmdArt && (
+                  <img
+                    src={cmdArt}
+                    alt={previewPrecon.commanders[0] || previewPrecon.name}
+                    className="h-full w-full object-cover object-top"
+                  />
+                )}
+                <div className="absolute inset-0 bg-gradient-to-t from-[#1e1a17] via-[#1e1a17]/40 to-transparent" />
+                <button
+                  onClick={() => setPreviewPrecon(null)}
+                  className="absolute top-3 right-3 rounded-lg bg-black/60 p-1.5 text-[#d6cec5] hover:bg-black/80 hover:text-white"
+                  aria-label="Luk"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+                <div className="absolute inset-x-0 bottom-0 px-6 pb-4">
+                  <div className="text-xs font-medium text-[#e7cba0]">
+                    {previewPrecon.set} · {previewPrecon.date.slice(0, 4)}
+                  </div>
+                  <h2 className="text-xl font-bold text-[#f3efe9] sm:text-2xl">
+                    {previewPrecon.name}
+                  </h2>
+                  <p className="text-xs text-[#b5aa9e]">
+                    Commander: {previewPrecon.commanders.join(' & ') || 'Ukendt'}
+                  </p>
+                </div>
+              </div>
+
+              {/* Scrollable Body: Analyse, Strategier & Deckliste */}
+              <div className="flex-1 overflow-y-auto px-6 py-5 space-y-6">
+                {/* 1. Analyse & Forklaring */}
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="text-xs font-semibold uppercase tracking-wider text-[#e7cba0]">
+                      Hvad decket går ud på
+                    </h3>
+                    {isLoadingPreviewPrecon && (
+                      <span className="text-[11px] text-[#8c8278]">
+                        Analyserer kort...
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-sm leading-relaxed text-[#d6cec5]">
+                    {analysis.summary}
+                  </p>
+                  {analysis.loaded && (
+                    <div className="grid grid-cols-2 gap-2 pt-2 sm:grid-cols-5">
+                      {[
+                        { label: 'Gns. Mana', value: analysis.avgCmc.toFixed(2) },
+                        { label: 'Creatures', value: analysis.creatures },
+                        { label: 'Spells', value: analysis.spells },
+                        { label: 'Art./Ench.', value: analysis.nonCreaturePerms },
+                        { label: 'Lands', value: analysis.lands },
+                      ].map((stat) => (
+                        <div
+                          key={stat.label}
+                          className="rounded-lg border border-[#2c2622] bg-[#181513] px-3 py-2 text-center"
+                        >
+                          <div className="font-mono text-sm font-semibold text-[#f3efe9]">
+                            {stat.value}
+                          </div>
+                          <div className="text-[10px] text-[#8c8278]">
+                            {stat.label}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {/* 2. Mulige upgrade-retninger (strategier, ikke specifikke kort) */}
+                {analysis.loaded && (
+                  <div className="space-y-2.5">
+                    <h3 className="text-xs font-semibold uppercase tracking-wider text-[#e7cba0]">
+                      Mulige upgrade-retninger
+                    </h3>
+                    <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                      {analysis.directions.map((dir) => (
+                        <div
+                          key={dir.title}
+                          className="rounded-xl border border-[#2e2823] bg-[#181513] p-3.5"
+                        >
+                          <div className="text-xs font-semibold text-[#f3efe9]">
+                            {dir.title}
+                          </div>
+                          <p className="mt-1 text-xs leading-relaxed text-[#9c9186]">
+                            {dir.detail}
+                          </p>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {/* 3. Fuld 100-korts deckliste */}
+                <div className="space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <h3 className="text-xs font-semibold uppercase tracking-wider text-[#e7cba0]">
+                      Deckliste ({previewPrecon.cards.reduce((s, c) => s + c.count, 0)} kort)
+                    </h3>
+                    <span className="text-[11px] text-[#786e65]">
+                      Klik på et kort for at se det i stor kvalitet
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-1 gap-1 rounded-xl border border-[#2c2622] bg-[#181513] p-3 text-xs sm:grid-cols-2 md:grid-cols-3">
+                    {sortedCards.map((entry) => {
+                      const isCmd = previewPrecon.commanders.some(
+                        (c) => c.toLowerCase() === entry.name.toLowerCase()
+                      );
+                      const cached =
+                        previewPreconCards.get(entry.name.toLowerCase()) ||
+                        getCachedCard(entry.name);
+                      return (
+                        <button
+                          key={entry.name}
+                          onClick={() => cached && setInspectedCard(cached)}
+                          className={`flex items-center gap-2 rounded-md px-2 py-1 text-left transition ${
+                            cached
+                              ? 'cursor-pointer hover:bg-[#26201c]'
+                              : 'cursor-default'
+                          } ${isCmd ? 'font-semibold text-[#e7cba0]' : 'text-[#b5aa9e]'}`}
+                        >
+                          <span className="w-4 shrink-0 font-mono text-[11px] text-[#6e655d]">
+                            {entry.count}
+                          </span>
+                          <span className="truncate">{entry.name}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+
+              {/* Sticky Footer Actions */}
+              <div className="flex shrink-0 items-center justify-between gap-3 border-t border-[#2c2622] bg-[#1a1614] px-6 py-4">
+                <button
+                  onClick={() => setPreviewPrecon(null)}
+                  className="rounded-lg border border-[#332c26] px-4 py-2 text-xs font-medium text-[#b5aa9e] hover:text-[#f3efe9]"
+                >
+                  Tilbage
+                </button>
+                <button
+                  onClick={() => {
+                    const chosen = previewPrecon;
+                    setPreviewPrecon(null);
+                    selectOfficialPrecon(chosen);
+                  }}
+                  className="rounded-lg bg-[#c6a36e] px-5 py-2 text-xs font-semibold text-[#181513] hover:bg-[#d4b37f]"
+                >
+                  Start opgradering (0.0 pt) →
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* =========================================================
           PROGRESSIVE DISCLOSURE MODAL: LARGE HIGH-RES PNG CARD SHOWCASE!
