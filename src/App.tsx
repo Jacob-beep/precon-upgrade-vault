@@ -648,9 +648,9 @@ export default function App() {
     ).then(setDetectedCombos);
   }, [cart, basePreconEntries, cuts]);
 
-  // Resolve full 100-card metadata automatically when user visits Step 3 ("3. Færdigt Deck")
+  // Resolve full 100-card metadata automatically when user visits Step 2 or Step 3
   useEffect(() => {
-    if (step !== 'full' || basePreconEntries.length === 0) return;
+    if ((step !== 'full' && step !== 'build') || basePreconEntries.length === 0) return;
     const missingNames = basePreconEntries
       .map((e) => e.name)
       .filter(
@@ -2415,98 +2415,230 @@ export default function App() {
                 </div>
               )}
 
-              {/* ZERO-OVERLOAD CARD GRID: Only Card Art, Point Pill, Name & + Button! */}
-              <div className="grid grid-cols-2 gap-3.5 sm:grid-cols-3">
-                {shopResults.map((card) => {
-                  const val = evaluateCardValue(card, engineConfig, false);
-                  const inPrecon =
-                    preconCountMap.get(card.name.toLowerCase()) ||
-                    preconCountMap.get(
-                      card.name.toLowerCase().split(' // ')[0].trim()
-                    ) ||
-                    0;
-                  const inCart =
-                    cart.find(
-                      (c) =>
-                        c.card.name.toLowerCase() === card.name.toLowerCase()
-                    )?.count || 0;
-
-                  return (
-                    <div
-                      key={card.id || card.name}
-                      onClick={() => setInspectedCard(card)}
-                      className={`group flex cursor-pointer flex-col justify-between rounded-xl border p-2.5 transition ${
-                        inCart > 0
-                          ? 'border-[#8c7048] bg-[#251f1b]'
-                          : 'border-[#2a2420] bg-[#1e1a17] hover:border-[#423831]'
-                      }`}
+              {/* Search Results Panel (shown when user searches for new cards) */}
+              {shopResults.length > 0 && (
+                <div className="space-y-3 rounded-xl border border-[#3a322c] bg-[#1e1a17] p-4">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-semibold text-[#e7cba0]">
+                      Søgeresultater ({shopResults.length})
+                    </span>
+                    <button
+                      onClick={() => {
+                        setShopResults([]);
+                        setShopQuery('');
+                      }}
+                      className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs text-[#9c9186] hover:bg-[#2a2420] hover:text-[#f3efe9]"
                     >
-                      <div className="relative">
-                        {card.image_url ? (
-                          <img
-                            src={card.image_url}
-                            alt={card.name}
-                            loading="lazy"
-                            className="aspect-[2.5/3.5] w-full rounded-lg object-cover"
-                          />
-                        ) : (
-                          <div className="flex aspect-[2.5/3.5] w-full items-center justify-center rounded-lg bg-[#141210] p-2 text-center text-xs text-[#8c8278]">
-                            {card.name}
-                          </div>
-                        )}
+                      <X className="h-3.5 w-3.5" />
+                      Luk søgning
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+                    {shopResults.map((card) => {
+                      const val = evaluateCardValue(card, engineConfig, false);
+                      const inPrecon =
+                        preconCountMap.get(card.name.toLowerCase()) ||
+                        preconCountMap.get(
+                          card.name.toLowerCase().split(' // ')[0].trim()
+                        ) ||
+                        0;
+                      const inCart =
+                        cart.find(
+                          (c) =>
+                            c.card.name.toLowerCase() === card.name.toLowerCase()
+                        )?.count || 0;
 
-                        {/* Single Quiet Point Pill */}
-                        <span className="absolute top-2 right-2 rounded-md bg-[#181513]/85 px-2 py-0.5 font-mono text-xs font-semibold text-[#f3efe9] backdrop-blur-xs">
-                          {inPrecon > 0 && !val.isBasicLand
-                            ? '0 pt'
-                            : `${val.points.toFixed(1)} pt`}
-                        </span>
-
-                        {/* Optional single tiny indicator if Game Changer / Fast Mana */}
-                        {(val.isPermanentFastMana || val.isGameChanger) && (
-                          <span className="absolute bottom-2 left-2 rounded bg-[#181513]/85 px-1.5 py-0.5 text-[10px] text-[#e7cba0] backdrop-blur-xs">
-                            {val.isPermanentFastMana ? 'Fast Mana' : 'Game Changer'}
-                          </span>
-                        )}
-                      </div>
-
-                      <div className="mt-2.5 flex items-center justify-between gap-1.5 px-0.5">
-                        <span
-                          className="truncate text-xs font-medium text-[#e7e2dc]"
-                          title={card.name}
+                      return (
+                        <div
+                          key={card.id || card.name}
+                          onClick={() => setInspectedCard(card)}
+                          className={`group flex cursor-pointer flex-col justify-between rounded-xl border p-2.5 transition ${
+                            inCart > 0
+                              ? 'border-[#8c7048] bg-[#251f1b]'
+                              : 'border-[#2a2420] bg-[#181513] hover:border-[#423831]'
+                          }`}
                         >
-                          {card.name}
-                        </span>
+                          <div className="relative">
+                            {card.image_url ? (
+                              <img
+                                src={card.image_url}
+                                alt={card.name}
+                                loading="lazy"
+                                className="aspect-[2.5/3.5] w-full rounded-lg object-cover"
+                              />
+                            ) : (
+                              <div className="flex aspect-[2.5/3.5] w-full items-center justify-center rounded-lg bg-[#141210] p-2 text-center text-xs text-[#8c8278]">
+                                {card.name}
+                              </div>
+                            )}
 
-                        {inPrecon > 0 && !val.isBasicLand ? (
-                          <span className="shrink-0 text-[11px] text-[#786e65]">
-                            I precon
+                            <span className="absolute top-2 right-2 rounded-md bg-[#181513]/85 px-2 py-0.5 font-mono text-xs font-semibold text-[#f3efe9] backdrop-blur-xs">
+                              {inPrecon > 0 && !val.isBasicLand
+                                ? '0 pt'
+                                : `${val.points.toFixed(1)} pt`}
+                            </span>
+                          </div>
+
+                          <div className="mt-2.5 flex items-center justify-between gap-1.5 px-0.5">
+                            <span
+                              className="truncate text-xs font-medium text-[#e7e2dc]"
+                              title={card.name}
+                            >
+                              {card.name}
+                            </span>
+
+                            {inPrecon > 0 && !val.isBasicLand ? (
+                              <span className="shrink-0 text-[11px] text-[#786e65]">
+                                I precon
+                              </span>
+                            ) : inCart > 0 ? (
+                              <button
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  updateCartCount(card.name, -1);
+                                }}
+                                className="shrink-0 rounded-md bg-[#c6a36e] px-2.5 py-1 text-xs font-semibold text-[#181513]"
+                              >
+                                Tilføjet
+                              </button>
+                            ) : (
+                              <button
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  addCardToCart(card, 1);
+                                }}
+                                className="shrink-0 rounded-md bg-[#2c2520] px-2.5 py-1 text-xs font-medium text-[#e7e2dc] transition hover:bg-[#3a312a]"
+                              >
+                                + Tilføj
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {/* FULL DECK VIEW DIRECTLY ON STEP 2: Original Precon + Clearly Marked NEW Upgrades */}
+              <div className="space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h2 className="text-sm font-semibold text-[#f3efe9]">
+                      Dit deck ({assembledFullDeck.totalCount} kort)
+                    </h2>
+                    <p className="text-xs text-[#8c8278]">
+                      Nye tilføjelser er markeret med <span className="font-medium text-[#e7cba0]">NYT</span> i deres rigtige gruppe. Klik på et kort for stort billede.
+                    </p>
+                  </div>
+                  {fullDeckLoadProgress && (
+                    <span className="text-xs text-[#c6a36e]">
+                      Indlæser korttyper ({fullDeckLoadProgress.loaded}/{fullDeckLoadProgress.total})...
+                    </span>
+                  )}
+                </div>
+
+                {assembledFullDeck.groups.length === 0 ? (
+                  <div className="rounded-xl border border-dashed border-[#2f2924] p-8 text-center text-xs text-[#8c8278]">
+                    Vælg først et precon på Trin 1.
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                    {assembledFullDeck.groups.map((grp) => (
+                      <div
+                        key={grp.category}
+                        className="rounded-xl border border-[#2a2420] bg-[#1e1a17] p-4"
+                      >
+                        <div className="flex items-center justify-between border-b border-[#27221e] pb-2">
+                          <h3 className="text-xs font-semibold uppercase tracking-wider text-[#a89e93]">
+                            {grp.category}
+                          </h3>
+                          <span className="font-mono text-xs text-[#786e65]">
+                            {grp.count}
                           </span>
-                        ) : inCart > 0 ? (
-                          <button
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              updateCartCount(card.name, -1);
-                            }}
-                            className="shrink-0 rounded-md bg-[#c6a36e] px-2.5 py-1 text-xs font-semibold text-[#181513]"
-                          >
-                            Valgt
-                          </button>
-                        ) : (
-                          <button
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              addCardToCart(card, 1);
-                            }}
-                            className="shrink-0 rounded-md bg-[#2c2520] px-2.5 py-1 text-xs font-medium text-[#e7e2dc] transition hover:bg-[#3a312a]"
-                          >
-                            + Tilføj
-                          </button>
-                        )}
+                        </div>
+                        <ul className="mt-2.5 space-y-1 text-xs">
+                          {grp.items.map((item) => {
+                            const baseEntry = basePreconEntries.find(
+                              (e) =>
+                                e.name.toLowerCase() === item.name.toLowerCase()
+                            );
+                            return (
+                              <li
+                                key={item.name}
+                                onClick={() =>
+                                  item.card && setInspectedCard(item.card)
+                                }
+                                className={`flex cursor-pointer items-center justify-between gap-2 rounded-lg px-2 py-1.5 transition ${
+                                  item.isUpgrade
+                                    ? 'border border-[#8c7048]/70 bg-[#2a2219] text-[#f3efe9]'
+                                    : 'text-[#b5aa9e] hover:bg-[#26201c]'
+                                }`}
+                              >
+                                <span className="flex min-w-0 items-center gap-2 truncate">
+                                  <span className="font-mono text-[11px] text-[#786e65]">
+                                    {item.count}
+                                  </span>
+                                  <span className="truncate font-medium">
+                                    {item.name}
+                                  </span>
+                                  {item.isUpgrade && (
+                                    <span className="shrink-0 rounded bg-[#c6a36e] px-1.5 py-0.5 text-[9px] font-bold tracking-wide text-[#181513]">
+                                      NYT
+                                    </span>
+                                  )}
+                                </span>
+
+                                <span
+                                  className="flex shrink-0 items-center gap-1.5"
+                                  onClick={(e) => e.stopPropagation()}
+                                >
+                                  <span
+                                    className={`font-mono text-[11px] ${
+                                      item.isUpgrade
+                                        ? 'text-[#e7cba0]'
+                                        : 'text-[#6e655d]'
+                                    }`}
+                                  >
+                                    {item.isUpgrade
+                                      ? `${item.pointsCost.toFixed(1)} pt`
+                                      : '0 pt'}
+                                  </span>
+                                  {item.isUpgrade ? (
+                                    <button
+                                      onClick={() =>
+                                        updateCartCount(item.name, -1)
+                                      }
+                                      className="rounded border border-[#573a32] px-1.5 py-0.5 text-[10px] text-[#e09f94] hover:bg-[#3a2520]"
+                                    >
+                                      Fjern
+                                    </button>
+                                  ) : (
+                                    !item.isCommander &&
+                                    baseEntry && (
+                                      <button
+                                        onClick={() =>
+                                          togglePreconCut(
+                                            baseEntry.name,
+                                            baseEntry.count,
+                                            baseEntry.isCommander
+                                          )
+                                        }
+                                        className="rounded px-1.5 py-0.5 text-[10px] text-[#8c8278] hover:bg-[#2c2520] hover:text-[#e7e2dc]"
+                                      >
+                                        Tag ud
+                                      </button>
+                                    )
+                                  )}
+                                </span>
+                              </li>
+                            );
+                          })}
+                        </ul>
                       </div>
-                    </div>
-                  );
-                })}
+                    ))}
+                  </div>
+                )}
               </div>
             </div>
 
