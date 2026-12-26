@@ -109,7 +109,9 @@ const STORAGE_KEY = 'precon_upgrade_vault_state_v2';
 const SAVED_BUILDS_KEY = 'precon_upgrade_vault_saved_builds_v1';
 
 function stripStalePointsSuffix(title: string): string {
-  return (title || '').replace(/\s*\(\d+(?:\.\d+)?\s*\/\s*\d+\s*pt\)\s*$/i, '').trim();
+  return (title || '')
+    .replace(/\s*\(\d+(?:\.\d+)?\s*\/\s*\d+\s*pt\)/gi, '')
+    .trim();
 }
 
 export default function App() {
@@ -370,22 +372,32 @@ export default function App() {
       const saved = localStorage.getItem(STORAGE_KEY);
       if (saved) {
         const parsed = JSON.parse(saved);
-        if (parsed.budgetLimit) setBudgetLimit(parsed.budgetLimit);
-        if (typeof parsed.maxSwapsLimit === 'number')
-          setMaxSwapsLimit(parsed.maxSwapsLimit);
-        if (parsed.selectedPreconTitle)
-          setSelectedPreconTitle(parsed.selectedPreconTitle);
-        if (parsed.selectedPreconSet)
-          setSelectedPreconSet(parsed.selectedPreconSet);
-        if (Array.isArray(parsed.basePreconEntries))
-          setBasePreconEntries(parsed.basePreconEntries);
-        if (Array.isArray(parsed.cart)) setCart(parsed.cart);
-        if (parsed.cuts) setCuts(parsed.cuts);
-        if (parsed.engineConfig)
-          setEngineConfig({ ...DEFAULT_ENGINE_CONFIG, ...parsed.engineConfig });
-        if (parsed.activeBuildId) setActiveBuildId(parsed.activeBuildId);
-        if (parsed.saveModalName) setSaveModalName(parsed.saveModalName);
-        if (parsed.savePlayerName) setSavePlayerName(parsed.savePlayerName);
+        // Auto-purge stale "(Kopi fra ...)" draft left over in localStorage from viewing a friend's deck earlier!
+        if (
+          !parsed.activeBuildId &&
+          typeof parsed.saveModalName === 'string' &&
+          parsed.saveModalName.includes('(Kopi fra ')
+        ) {
+          localStorage.removeItem(STORAGE_KEY);
+        } else {
+          if (parsed.budgetLimit) setBudgetLimit(parsed.budgetLimit);
+          if (typeof parsed.maxSwapsLimit === 'number')
+            setMaxSwapsLimit(parsed.maxSwapsLimit);
+          if (parsed.selectedPreconTitle)
+            setSelectedPreconTitle(parsed.selectedPreconTitle);
+          if (parsed.selectedPreconSet)
+            setSelectedPreconSet(parsed.selectedPreconSet);
+          if (Array.isArray(parsed.basePreconEntries))
+            setBasePreconEntries(parsed.basePreconEntries);
+          if (Array.isArray(parsed.cart)) setCart(parsed.cart);
+          if (parsed.cuts) setCuts(parsed.cuts);
+          if (parsed.engineConfig)
+            setEngineConfig({ ...DEFAULT_ENGINE_CONFIG, ...parsed.engineConfig });
+          if (parsed.activeBuildId) setActiveBuildId(parsed.activeBuildId);
+          if (parsed.saveModalName)
+            setSaveModalName(stripStalePointsSuffix(parsed.saveModalName));
+          if (parsed.savePlayerName) setSavePlayerName(parsed.savePlayerName);
+        }
       }
     } catch {
       // ignore
@@ -1445,7 +1457,7 @@ export default function App() {
       {/* CALM MINIMAL HEADER */}
       <header className="sticky top-0 z-30 border-b border-[#2c2622] bg-[#1e1a17]/95 backdrop-blur-md">
         <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
-          {/* Brand + Active Deck */}
+          {/* Brand + Active Deck (only show deck subtitle when actively inside Step 2 or 3!) */}
           <div className="flex min-w-0 items-center gap-2.5">
             <button
               onClick={() => handleNavigateToStep('decks')}
@@ -1453,7 +1465,7 @@ export default function App() {
             >
               Precon Vault
             </button>
-            {basePreconEntries.length > 0 && (
+            {step !== 'decks' && basePreconEntries.length > 0 && (
               <>
                 <span className="text-[#4a4039]">/</span>
                 <span className="max-w-[160px] truncate text-xs text-[#b5aa9e] sm:max-w-[240px]">
@@ -1477,21 +1489,29 @@ export default function App() {
                 ]
               : [
                   { id: 'decks', label: '1. Vælg Deck' },
-                  { id: 'build', label: '2. Opgradér' },
+                  {
+                    id: 'build',
+                    label: '2. Opgradér',
+                    disabled: basePreconEntries.length === 0 && cart.length === 0,
+                  },
                   {
                     id: 'full',
                     label: `3. Færdigt Deck${
                       currentDeckCount > 0 ? ` (${currentDeckCount})` : ''
                     }`,
+                    disabled: basePreconEntries.length === 0 && cart.length === 0,
                   },
                 ]
-            ).map((t) => (
+            ).map((t: any) => (
               <button
                 key={t.id}
-                onClick={() => handleNavigateToStep(t.id as any)}
+                disabled={Boolean(t.disabled)}
+                onClick={() => !t.disabled && handleNavigateToStep(t.id as any)}
                 className={`flex-1 rounded-md px-3 py-1.5 font-medium whitespace-nowrap transition sm:flex-initial sm:px-4 ${
                   step === t.id
                     ? 'bg-[#2e2722] text-[#f3efe9] shadow-xs'
+                    : t.disabled
+                    ? 'cursor-not-allowed text-[#575049]'
                     : 'text-[#8c8278] hover:text-[#d6cec5]'
                 }`}
               >
@@ -1500,9 +1520,10 @@ export default function App() {
             ))}
           </nav>
 
-          {/* Quiet Right Actions: Save (hidden when viewing friend's deck!), Login, Gear */}
+          {/* Quiet Right Actions: Save (only on Step 2 & 3 for your own deck!), Login, Gear */}
           <div className="order-2 flex items-center gap-2 text-xs sm:order-3">
-            {!viewingFriendOwner &&
+            {step !== 'decks' &&
+              !viewingFriendOwner &&
               (basePreconEntries.length > 0 || cart.length > 0) && (
                 <button
                   onClick={() => handleSaveBuild(false)}
