@@ -4258,32 +4258,32 @@ function DeckHealthCheckPanel({
     {
       label: 'Lands',
       value: `${lands}`,
-      target: 'Normal: 36–38',
+      target: 'Precon: 36–39',
       status: lands >= 36 && lands <= 39 ? 'ok' : lands >= 34 && lands <= 41 ? 'warn' : 'low',
     },
     {
       label: 'Ramp (Mana)',
       value: `${ramp}`,
-      target: 'Normal: 10–12',
-      status: ramp >= 10 ? 'ok' : ramp >= 8 ? 'warn' : 'low',
+      target: 'Precon: 8–12',
+      status: ramp >= 8 ? 'ok' : ramp >= 6 ? 'warn' : 'low',
     },
     {
       label: 'Korttræk (Draw)',
       value: `${draw}`,
-      target: 'Normal: 10–12',
-      status: draw >= 10 ? 'ok' : draw >= 7 ? 'warn' : 'low',
+      target: 'Precon: 8–12',
+      status: draw >= 8 ? 'ok' : draw >= 6 ? 'warn' : 'low',
     },
     {
-      label: 'Removal & Wipes',
+      label: 'Svar & Removal',
       value: `${removal} (${boardWipes} wipes)`,
-      target: 'Normal: 10–12',
-      status: removal >= 10 ? 'ok' : removal >= 7 ? 'warn' : 'low',
+      target: 'Precon: 8–12',
+      status: removal >= 8 ? 'ok' : removal >= 6 ? 'warn' : 'low',
     },
     {
       label: 'Gns. Mana (CMC)',
       value: avgCmc.toFixed(2),
-      target: 'Mål: under 3.4',
-      status: avgCmc <= 3.35 ? 'ok' : avgCmc <= 3.7 ? 'warn' : 'low',
+      target: 'Roligt flow: < 3.6',
+      status: avgCmc <= 3.6 ? 'ok' : avgCmc <= 3.9 ? 'warn' : 'low',
     },
   ];
 
@@ -4295,37 +4295,37 @@ function DeckHealthCheckPanel({
         : `Decket har kun ${totalCount} kort — der mangler ${100 - totalCount} kort til 100.`
     );
   }
-  if (tappedLands >= 10) {
+  if (tappedLands >= 13) {
     fruits.push(
-      `Du har ${tappedLands} tapped lands — at opgradere 3–5 af dem til hurtige dual-lands er ofte den mest mærkbare forbedring i et precon.`
+      `Du har ${tappedLands} tapped lands — et par ekstra basic lands eller billige untapped lands kan give et mere glidende spil, uden at skrue power-niveauet op.`
     );
   }
-  if (highCmcCount >= 7) {
+  if (highCmcCount >= 9) {
     fruits.push(
-      `Du har ${highCmcCount} tunge kort (6+ mana) — at skifte 2–3 af de langsomste ud med billigere kort sænker kurven mærkbart.`
+      `Decket har ${highCmcCount} tunge kort (6+ mana) — hvis nogle af dem ikke passer til deckets hovedtema, kan billigere synergi-kort give et bedre flow.`
     );
   }
-  if (draw < 8) {
+  if (draw < 7) {
     fruits.push(
-      `Kun ${draw} korttræk — her kan du hente stor stabilitet for ganske få point.`
+      `Kun ${draw} korttræk — et par ekstra draw-kort i deckets eget tema hjælper dig med altid at have noget sjovt at spille.`
     );
   }
-  if (ramp < 9) {
+  if (ramp < 7) {
     fruits.push(
-      `Kun ${ramp} ramp-kort — et par billige 2-mana rocks eller land-ramp giver en hurtigere start.`
+      `Kun ${ramp} ramp-kort — et par ekstra mana-kort hjælper decket med at gøre sin ting mere stabilt.`
     );
   }
   if (boardWipes < 2) {
     fruits.push(
-      `Kun ${boardWipes} board wipe${boardWipes === 1 ? '' : 's'} — 2–3 wipes hjælper dig tilbage i spillet, når en modstander løber fra bordet.`
+      `Kun ${boardWipes} board wipe${boardWipes === 1 ? '' : 's'} — 2 wipes er rart at have i baghånden, hvis bordet løber løbsk.`
     );
   }
   if (fruits.length === 0) {
     fruits.push(
-      `Alle basale dele sidder rigtig fint! ${
+      `Balancen og flowet sidder lige i skabet til Precon-niveau! ${
         budgetRemaining >= 5
-          ? `Du har stadig ${budgetRemaining.toFixed(1)} pt tilbage af budgettet, hvis du vil finpudse synergien.`
-          : 'Decket ser både velbalanceret og kampklar ud.'
+          ? `Du har stadig ${budgetRemaining.toFixed(1)} pt tilbage, hvis du vil tilføje flere sjove synergi-kort til deckets tema.`
+          : 'Decket ser både sjovt, stabilt og kampklart ud.'
       }`
     );
   }
@@ -4339,10 +4339,10 @@ function DeckHealthCheckPanel({
 
   return (
     <div className="grid grid-cols-1 gap-5 rounded-xl border border-[#2c2622] bg-[#1e1a17] p-5 md:grid-cols-2">
-      {/* Left: 5 Basal EDH Pillars */}
+      {/* Left: 5 Precon Flow Pillars */}
       <div className="space-y-2.5">
         <div className="text-xs font-semibold text-[#f3efe9]">
-          Basalt Deck-Tjek (EDH-standard)
+          Deck-Flow & Balance (Precon-niveau)
         </div>
         <div className="space-y-2 text-xs">
           {pillars.map((p) => (
