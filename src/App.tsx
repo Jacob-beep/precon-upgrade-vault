@@ -58,6 +58,7 @@ import {
   UserSession,
 } from './services/cloudSyncService';
 import {
+  fetchTokensForCards,
   getHighResScryfallPng,
   openHighResProxyPrintWindow,
 } from './services/proxyPrintService';
@@ -1441,10 +1442,18 @@ export default function App() {
         alert('Du har ikke tilføjet nogen nye upgrade-kort endnu.');
         return;
       }
-      openHighResProxyPrintWindow(
-        cart.map((c) => ({ card: c.card, count: c.count })),
-        `${selectedPreconTitle} — Nye Upgrades`
-      );
+      setIsPreparingProxies(true);
+      try {
+        const tokens = await fetchTokensForCards(cart.map((c) => c.card));
+        openHighResProxyPrintWindow(
+          cart.map((c) => ({ card: c.card, count: c.count })),
+          `${selectedPreconTitle} — Nye Upgrades`,
+          true,
+          tokens
+        );
+      } finally {
+        setIsPreparingProxies(false);
+      }
       return;
     }
 
@@ -1476,9 +1485,12 @@ export default function App() {
         proxyItems.push({ card: item.card, count: item.count });
       }
 
+      const tokens = await fetchTokensForCards(proxyItems.map((p) => p.card));
       openHighResProxyPrintWindow(
         proxyItems,
-        `${selectedPreconTitle} — Fuld Deck Proxy`
+        `${selectedPreconTitle} — Fuld Deck Proxy`,
+        true,
+        tokens
       );
     } finally {
       setIsPreparingProxies(false);

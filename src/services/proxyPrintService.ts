@@ -30,13 +30,98 @@ export function getHighResScryfallPng(card: EngineCardInput): string {
   return url;
 }
 
+export interface ProxyTokenImage {
+  name: string;
+  src: string;
+}
+
+/**
+ * Automatically finds all unique official MTG tokens created by the given cards
+ * via Scryfall's `/cards/collection` (`all_parts` where `component === 'token'`)
+ * and resolves their lossless 745x1040 PNG artwork!
+ */
+export async function fetchTokensForCards(
+  cards: EngineCardInput[]
+): Promise<ProxyTokenImage[]> {
+  if (cards.length === 0) return [];
+
+  const uniqueNames = Array.from(
+    new Set(cards.map((c) => c.name.split(' // ')[0].trim()).filter(Boolean))
+  );
+
+  const tokenIds = new Map<string, string>(); // tokenId -> name
+
+  for (let i = 0; i < uniqueNames.length; i += 75) {
+    const chunk = uniqueNames.slice(i, i + 75);
+    try {
+      const res = await fetch('https://api.scryfall.com/cards/collection', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          identifiers: chunk.map((name) => ({ name })),
+        }),
+      });
+      if (!res.ok) continue;
+      const json = await res.json();
+      for (const sc of json.data || []) {
+        if (!Array.isArray(sc.all_parts)) continue;
+        for (const part of sc.all_parts) {
+          if (part.component === 'token' && part.id) {
+            if (!tokenIds.has(part.id)) {
+              tokenIds.set(part.id, part.name || 'Token');
+            }
+          }
+        }
+      }
+    } catch {
+      // ignore network glitches on token lookup
+    }
+  }
+
+  if (tokenIds.size === 0) return [];
+
+  const ids = Array.from(tokenIds.keys());
+  const tokens: ProxyTokenImage[] = [];
+
+  for (let i = 0; i < ids.length; i += 75) {
+    const chunk = ids.slice(i, i + 75);
+    try {
+      const res = await fetch('https://api.scryfall.com/cards/collection', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          identifiers: chunk.map((id) => ({ id })),
+        }),
+      });
+      if (!res.ok) continue;
+      const json = await res.json();
+      for (const sc of json.data || []) {
+        const uris = sc.image_uris || sc.card_faces?.[0]?.image_uris;
+        const src = uris?.png || uris?.large || uris?.normal;
+        if (src) {
+          tokens.push({
+            name: `${sc.name} (Token)`,
+            src,
+          });
+        }
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  return tokens.sort((a, b) => a.name.localeCompare(b.name));
+}
+
 /**
  * Opens a dedicated, print-ready A4 Proxy Studio window with 3x3 63x88mm High-Res PNG cards
+ * + optional auto-detected official Tokens!
  */
 export function openHighResProxyPrintWindow(
   items: ProxyCardRequest[],
   deckTitle: string,
-  includeBackFaces = true
+  includeBackFaces = true,
+  tokens: ProxyTokenImage[] = []
 ) {
   const expandedImages: { name: string; src: string }[] = [];
 
@@ -59,10 +144,15 @@ export function openHighResProxyPrintWindow(
     return;
   }
 
+  const allWithTokens = [
+    ...expandedImages.map((img) => ({ ...img, isToken: false })),
+    ...tokens.map((t) => ({ name: t.name, src: t.src, isToken: true })),
+  ];
+
   // Group into pages of 9 cards (3x3 grid fits A4 210x297mm and Letter 215.9x279.4mm cleanly at 63x88mm -> 189x264mm)
-  const pages: { name: string; src: string }[][] = [];
-  for (let i = 0; i < expandedImages.length; i += 9) {
-    pages.push(expandedImages.slice(i, i + 9));
+  const pages: { name: string; src: string; isToken: boolean }[][] = [];
+  for (let i = 0; i < allWithTokens.length; i += 9) {
+    pages.push(allWithTokens.slice(i, i + 9));
   }
 
   const win = window.open('', '_blank');
@@ -215,9 +305,17 @@ export function openHighResProxyPrintWindow(
   <div class="toolbar">
     <div>
       <h1>🖨️ High-Res Proxy Print — ${safeTitle}</h1>
-      <p>${expandedImages.length} kort (${pages.length} A4-side${pages.length > 1 ? 'r' : ''}) · Scryfall 745×1040 PNG · Husk at sætte printer-skalering til <strong>100% (Faktisk størrelse)</strong>!</p>
+      <p>${expandedImages.length} kort${tokens.length > 0 ? ` + ${tokens.length} automatisk fundne tokens` : ''} (${pages.length} A4-side${pages.length > 1 ? 'r' : ''}) · Scryfall 745×1040 PNG · Husk <strong>100% skalering</strong>!</p>
     </div>
     <div class="controls">
+      ${
+        tokens.length > 0
+          ? `<label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;">
+        <input type="checkbox" id="toggleTokens" checked onchange="toggleTokenVisibility()" />
+        Inkludér tokens (${tokens.length})
+      </label>`
+          : ''
+      }
       <label>
         Størrelse:
         <select id="sizePreset" onchange="applyPreset()">
@@ -246,7 +344,7 @@ export function openHighResProxyPrintWindow(
           ${pageCards
             .map(
               (c) => `
-            <div class="cell">
+            <div class="cell${c.isToken ? ' token-cell' : ''}">
               <img src="${c.src}" alt="${c.name.replace(/"/g, '')}" />
             </div>`
             )
@@ -264,6 +362,13 @@ export function openHighResProxyPrintWindow(
       document.documentElement.style.setProperty('--card-w', w + 'mm');
       document.documentElement.style.setProperty('--card-h', h + 'mm');
       document.documentElement.style.setProperty('--card-gap', gap);
+    }
+    function toggleTokenVisibility() {
+      const el = document.getElementById('toggleTokens');
+      const show = el ? el.checked : true;
+      document.querySelectorAll('.token-cell').forEach((cell) => {
+        cell.style.display = show ? '' : 'none';
+      });
     }
     applyPreset();
   </script>
