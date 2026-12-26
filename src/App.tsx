@@ -342,7 +342,7 @@ export default function App() {
   const [inspectedCard, setInspectedCard] = useState<EngineCardInput | null>(null);
   const [showBackFaceInModal, setShowBackFaceInModal] = useState(false);
 
-  const [drawerTab, setDrawerTab] = useState<'in' | 'out'>('in');
+  const [drawerTab, setDrawerTab] = useState<'in' | 'out' | 'precon'>('in');
   const [cutSearchQuery, setCutSearchQuery] = useState('');
   const [showMobileDrawer, setShowMobileDrawer] = useState(false);
 
@@ -1562,8 +1562,8 @@ export default function App() {
   // Reusable "Ind / Ud" Drawer content (rendered in right sidebar on desktop, and slide-up sheet on mobile)
   const renderInOutDrawerContent = () => (
     <div className="space-y-4">
-      {/* Two Quiet Tabs: Tilføjet vs Taget ud */}
-      <div className="grid grid-cols-2 gap-1 rounded-lg bg-[#151210] p-1 text-xs">
+      {/* Three Quiet Tabs: Tilføjet / Taget ud / Precon */}
+      <div className="grid grid-cols-3 gap-1 rounded-lg bg-[#151210] p-1 text-[11px]">
         <button
           onClick={() => setDrawerTab('in')}
           className={`rounded-md py-2 font-medium transition ${
@@ -1583,6 +1583,16 @@ export default function App() {
           }`}
         >
           Taget ud ({totalCardsCut})
+        </button>
+        <button
+          onClick={() => setDrawerTab('precon')}
+          className={`rounded-md py-2 font-medium transition ${
+            drawerTab === 'precon'
+              ? 'bg-[#2c2520] text-[#e7cba0]'
+              : 'text-[#8c8278] hover:text-[#d6cec5]'
+          }`}
+        >
+          Precon ({Math.max(0, basePreconEntries.reduce((s, e) => s + e.count, 0) - totalCardsCut)})
         </button>
       </div>
 
@@ -1656,11 +1666,49 @@ export default function App() {
             ))
           )}
         </div>
+      ) : drawerTab === 'out' ? (
+        <div className="max-h-[360px] space-y-1.5 overflow-y-auto pr-0.5 text-xs">
+          {Object.entries(cuts).filter(([, n]) => (n as number) > 0).length === 0 ? (
+            <div className="py-8 text-center text-xs text-[#786e65]">
+              Ingen kort taget ud endnu. Brug fanen <strong className="text-[#c6a36e]">Precon</strong> til at vælge kort, der skal ud.
+            </div>
+          ) : (
+            Object.entries(cuts)
+              .filter(([, n]) => (n as number) > 0)
+              .sort(([a], [b]) => a.localeCompare(b))
+              .map(([name, cutQty]) => {
+                const entry = basePreconEntries.find((e) => e.name === name);
+                return (
+                  <div
+                    key={name}
+                    className="flex items-center justify-between gap-2 rounded-lg border border-[#573a32] bg-[#241917] px-3 py-2 text-[#d6a99e]"
+                  >
+                    <span className="truncate line-through">
+                      {cutQty > 1 ? `${cutQty}× ` : ''}
+                      {name}
+                    </span>
+                    <button
+                      onClick={() =>
+                        togglePreconCut(
+                          name,
+                          entry?.count || cutQty,
+                          Boolean(entry?.isCommander)
+                        )
+                      }
+                      className="shrink-0 rounded px-1.5 py-0.5 text-[11px] text-[#e7cba0] hover:bg-[#3a2520]"
+                    >
+                      Fortryd
+                    </button>
+                  </div>
+                );
+              })
+          )}
+        </div>
       ) : (
         <div className="space-y-2 text-xs">
           {basePreconEntries.length === 0 ? (
             <div className="py-6 text-center text-[#786e65]">
-              Vælg en Start-Precon på Trin 1 for at vælge hvilke kort du tager ud.
+              Vælg en Start-Precon på Trin 1 for at se de eksisterende kort.
             </div>
           ) : (
             <>
@@ -1668,38 +1716,49 @@ export default function App() {
                 type="text"
                 value={cutSearchQuery}
                 onChange={(e) => setCutSearchQuery(e.target.value)}
-                placeholder="Søg i preconens kort for at skære fra..."
+                placeholder="Søg i preconens kort..."
                 className="w-full rounded-lg border border-[#2f2924] bg-[#161311] px-3 py-2 text-xs text-[#e7e2dc] placeholder-[#786e65] focus:border-[#c6a36e] focus:outline-none"
               />
               <div className="max-h-[320px] space-y-1 overflow-y-auto pr-0.5">
-                {/* Show currently cut cards at the top first */}
-                {[...filteredPreconCutCandidates]
-                  .sort((a, b) => (cuts[b.name] || 0) - (cuts[a.name] || 0))
-                  .map((entry) => {
-                    const cutQty = cuts[entry.name] || 0;
-                    const isCut = cutQty > 0;
-                    return (
+                {filteredPreconCutCandidates.map((entry) => {
+                  const cutQty = cuts[entry.name] || 0;
+                  const remaining = entry.count - cutQty;
+                  const cached =
+                    resolvedPreconCards.get(entry.name.toLowerCase()) ||
+                    getCachedCard(entry.name);
+                  return (
+                    <div
+                      key={entry.name}
+                      className={`flex items-center justify-between gap-2 rounded-lg border px-3 py-2 transition ${
+                        remaining <= 0
+                          ? 'border-[#573a32] bg-[#241917] text-[#a07a71]'
+                          : 'border-[#27221e] bg-[#181513] text-[#c7beb4] hover:border-[#38302a]'
+                      }`}
+                    >
                       <button
-                        key={entry.name}
-                        onClick={() =>
-                          togglePreconCut(entry.name, entry.count, entry.isCommander)
-                        }
-                        className={`flex w-full items-center justify-between rounded-lg border px-3 py-2 text-left transition ${
-                          isCut
-                            ? 'border-[#573a32] bg-[#241917] text-[#d6a99e]'
-                            : 'border-[#27221e] bg-[#181513] text-[#c7beb4] hover:border-[#38302a]'
-                        }`}
+                        onClick={() => cached && setInspectedCard(cached)}
+                        className={`min-w-0 flex-1 truncate text-left ${
+                          remaining <= 0 ? 'line-through' : ''
+                        } ${cached ? 'cursor-pointer hover:text-[#e7cba0]' : 'cursor-default'}`}
                       >
-                        <span className={`truncate ${isCut ? 'line-through' : ''}`}>
-                          {entry.count > 1 ? `${entry.count}× ` : ''}
-                          {entry.name}
-                        </span>
-                        <span className="ml-2 shrink-0 font-mono text-[11px] text-[#8c8278]">
-                          {isCut ? `-${cutQty} ud` : 'Tag ud'}
-                        </span>
+                        {entry.count > 1 ? `${entry.count}× ` : ''}
+                        {entry.name}
                       </button>
-                    );
-                  })}
+                      <button
+                        onClick={() =>
+                          togglePreconCut(
+                            entry.name,
+                            entry.count,
+                            entry.isCommander
+                          )
+                        }
+                        className="shrink-0 rounded px-1.5 py-0.5 font-mono text-[11px] text-[#9c9186] hover:bg-[#2a2420] hover:text-[#f3efe9]"
+                      >
+                        {cutQty > 0 ? `-${cutQty} ud` : 'Tag ud'}
+                      </button>
+                    </div>
+                  );
+                })}
               </div>
             </>
           )}
