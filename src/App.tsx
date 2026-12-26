@@ -2318,7 +2318,7 @@ export default function App() {
                   <div
                     key={item.name}
                     onClick={() => item.card && setInspectedCard(item.card)}
-                    className={`group flex cursor-pointer flex-col rounded-xl border p-2.5 transition hover:border-[#6e5a40] ${
+                    className={`group relative flex cursor-pointer flex-col rounded-xl border p-2.5 transition-all duration-200 ease-out hover:z-10 hover:-translate-y-0.5 hover:scale-[1.04] hover:border-[#8c7048] hover:shadow-xl hover:shadow-black/60 ${
                       item.isUpgrade
                         ? 'border-[#8c7048] bg-[#241f1b]'
                         : 'border-[#2a2420] bg-[#1e1a17]'
