@@ -242,7 +242,8 @@ export async function fetchCloudDecks(
 }
 
 /**
- * Upserts a saved deck build to Supabase Cloud
+ * Upserts a saved deck build to Supabase Cloud.
+ * Never overwrites another player's deck: checks existing row ownership first!
  */
 export async function upsertCloudDeck(
   session: UserSession,
@@ -251,6 +252,28 @@ export async function upsertCloudDeck(
 ): Promise<boolean> {
   const cloud = getEnvOrSavedCloudConfig();
   if (!cloud) return false;
+
+  const lowerUser = session.username.toLowerCase();
+
+  // Safety check: verify no other owner already owns this deck ID
+  const checkUrl = `${cloud.supabaseUrl}/rest/v1/vault_decks?id=eq.${encodeURIComponent(
+    build.id
+  )}&select=owner_lower,pin_hash`;
+  const checkRes = await fetch(checkUrl, {
+    headers: supabaseHeaders(cloud.supabaseAnonKey),
+  });
+  if (checkRes.ok) {
+    const existing = await checkRes.json();
+    if (
+      Array.isArray(existing) &&
+      existing.length > 0 &&
+      (existing[0].owner_lower !== lowerUser ||
+        existing[0].pin_hash !== session.pinHash)
+    ) {
+      // Refuse to overwrite another player's deck!
+      return false;
+    }
+  }
 
   const res = await fetch(`${cloud.supabaseUrl}/rest/v1/vault_decks`, {
     method: 'POST',

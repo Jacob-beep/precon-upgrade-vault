@@ -922,10 +922,23 @@ export default function App() {
     }
   }
 
-  function handleLoadSavedBuild(build: SavedDeckBuild, targetStep: 'build' | 'full' = 'build') {
-    setActiveBuildId(build.id);
-    setSaveModalName(build.name);
-    setSavePlayerName(build.player || '');
+  function handleLoadSavedBuild(
+    build: SavedDeckBuild,
+    targetStep: 'build' | 'full' = 'build',
+    isForeignLeagueDeck = false
+  ) {
+    const isMine =
+      !isForeignLeagueDeck &&
+      (!build.player ||
+        !userSession ||
+        build.player.toLowerCase() === userSession.username.toLowerCase());
+
+    // Never attach a friend's deck ID as our active overwrite target!
+    setActiveBuildId(isMine ? build.id : null);
+    setSaveModalName(
+      isMine ? build.name : `${build.name} (Kopi fra ${build.player || 'liga'})`
+    );
+    setSavePlayerName(userSession?.username || '');
     setBudgetLimit(build.budgetLimit);
     setMaxSwapsLimit(build.maxSwapsLimit || 0);
     setSelectedPreconTitle(build.selectedPreconTitle);
@@ -936,6 +949,11 @@ export default function App() {
     setEngineConfig({ ...DEFAULT_ENGINE_CONFIG, ...(build.engineConfig || {}) });
     setResolvedPreconCards(new Map());
     setStep(targetStep);
+    if (!isMine) {
+      notify(
+        `Viser ${build.player || 'kammerats'} deck (skrivebeskyttet — ændringer rører ikke originalen)`
+      );
+    }
   }
 
   function handleDeleteSavedBuild(id: string) {
@@ -1659,7 +1677,7 @@ export default function App() {
                   {leagueBuilds.map((b) => (
                     <div
                       key={b.id}
-                      onClick={() => handleLoadSavedBuild(b, 'full')}
+                      onClick={() => handleLoadSavedBuild(b, 'full', true)}
                       className="cursor-pointer rounded-xl border border-[#2a2420] bg-[#1c1815] p-4 transition hover:border-[#453b33]"
                     >
                       <div className="flex items-start justify-between gap-2">
