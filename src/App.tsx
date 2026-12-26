@@ -2905,14 +2905,14 @@ export default function App() {
                         <button
                           key={card.name}
                           type="button"
-                          onClick={() => addPendingCardToDeck(card)}
+                          onClick={() => setInspectedCard(card)}
                           className="flex items-center justify-between gap-2 rounded-lg border border-[#2e2823] bg-[#181513] px-3 py-2 text-left text-xs transition hover:border-[#c6a36e] hover:bg-[#221d18]"
                         >
                           <span className="truncate font-medium text-[#f3efe9]">
                             {card.name}
                           </span>
                           <span className="shrink-0 font-mono text-[11px] text-[#e7cba0]">
-                            + {val.points.toFixed(1)} pt
+                            {val.points.toFixed(1)} pt · Vis
                           </span>
                         </button>
                       );
@@ -3495,37 +3495,93 @@ export default function App() {
 
               {/* Action Button directly inside High-Res Card Modal when editing own deck! */}
               {!viewingFriendOwner && (
-                <div className="mt-5 flex items-center justify-end gap-2 border-t border-[#2c2622] pt-4 text-xs">
-                  {(preconCountMap.get(inspectedCard.name.toLowerCase()) || 0) > 0 &&
-                  !inspectedValuation.isBasicLand ? (
-                    <span className="text-[#8c8278]">
-                      Sidder allerede i din Start-Precon (0 pt)
-                    </span>
-                  ) : cart.some(
+                <div className="mt-5 flex items-center justify-between gap-2 border-t border-[#2c2622] pt-4 text-xs">
+                  {(() => {
+                    const baseEntry = basePreconEntries.find(
+                      (e) =>
+                        e.name.toLowerCase() ===
+                        inspectedCard.name.toLowerCase()
+                    );
+                    const isInPrecon =
+                      Boolean(baseEntry) && !inspectedValuation.isBasicLand;
+                    const isCut = baseEntry
+                      ? (cuts[baseEntry.name] || 0) >= baseEntry.count
+                      : false;
+                    const isInCart = cart.some(
                       (c) =>
                         c.card.name.toLowerCase() ===
                         inspectedCard.name.toLowerCase()
-                    ) ? (
-                    <button
-                      onClick={() => {
-                        updateCartCount(inspectedCard.name, -1);
-                        setInspectedCard(null);
-                      }}
-                      className="rounded-lg border border-[#573a32] bg-[#241917] px-4 py-2 font-medium text-[#e09f94]"
-                    >
-                      Fjern fra opgraderinger
-                    </button>
-                  ) : (
-                    <button
-                      onClick={() => {
-                        addCardToCart(inspectedCard, 1);
-                        setInspectedCard(null);
-                      }}
-                      className="rounded-lg bg-[#c6a36e] px-4 py-2 font-semibold text-[#181513] hover:bg-[#d4b37f]"
-                    >
-                      + Tilføj til deck ({inspectedValuation.points.toFixed(1)} pt)
-                    </button>
-                  )}
+                    );
+
+                    if (isInPrecon && baseEntry) {
+                      return (
+                        <>
+                          <span className="text-[#8c8278]">
+                            {baseEntry.isCommander
+                              ? 'Din Commander (0 pt)'
+                              : isCut
+                              ? 'Taget ud af decket'
+                              : 'I din Start-Precon (0 pt)'}
+                          </span>
+                          {!baseEntry.isCommander && (
+                            <button
+                              onClick={() => {
+                                togglePreconCut(
+                                  baseEntry.name,
+                                  baseEntry.count,
+                                  baseEntry.isCommander
+                                );
+                                setInspectedCard(null);
+                              }}
+                              className={`rounded-lg px-4 py-2 font-medium ${
+                                isCut
+                                  ? 'bg-[#c6a36e] font-semibold text-[#181513] hover:bg-[#d4b37f]'
+                                  : 'border border-[#573a32] bg-[#241917] text-[#e09f94] hover:bg-[#3a2520]'
+                              }`}
+                            >
+                              {isCut ? 'Læg tilbage i decket' : 'Tag ud af decket'}
+                            </button>
+                          )}
+                        </>
+                      );
+                    }
+
+                    if (isInCart) {
+                      return (
+                        <>
+                          <span className="text-[#8c8278]">
+                            Tilføjet som opgradering
+                          </span>
+                          <button
+                            onClick={() => {
+                              updateCartCount(inspectedCard.name, -1);
+                              setInspectedCard(null);
+                            }}
+                            className="rounded-lg border border-[#573a32] bg-[#241917] px-4 py-2 font-medium text-[#e09f94] hover:bg-[#3a2520]"
+                          >
+                            Fjern fra deck
+                          </button>
+                        </>
+                      );
+                    }
+
+                    return (
+                      <>
+                        <span className="text-[#8c8278]">
+                          Nyt upgrade-kort
+                        </span>
+                        <button
+                          onClick={() => {
+                            addPendingCardToDeck(inspectedCard);
+                            setInspectedCard(null);
+                          }}
+                          className="rounded-lg bg-[#c6a36e] px-4 py-2 font-semibold text-[#181513] hover:bg-[#d4b37f]"
+                        >
+                          + Tilføj til deck ({inspectedValuation.points.toFixed(1)} pt)
+                        </button>
+                      </>
+                    );
+                  })()}
                 </div>
               )}
             </div>
