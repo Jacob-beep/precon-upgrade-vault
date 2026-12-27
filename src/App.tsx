@@ -4717,7 +4717,7 @@ function DeckHealthCheckPanel({
                 {after.bracketReason}
               </span>
             </div>
-            <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+            <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-5">
               <div className="rounded-lg border border-[#2a2420] bg-[#181513] p-3">
                 <div className="text-[11px] text-[#8c8278]">Game Changers</div>
                 <div
@@ -4732,7 +4732,25 @@ function DeckHealthCheckPanel({
                 <div className="mt-0.5 truncate text-[10px] text-[#786e65]">
                   {after.gameChangers.length > 0
                     ? after.gameChangers.join(', ')
-                    : 'Ingen (Bracket 1–2 OK)'}
+                    : '0 (B1–B2 OK · B3 maks 3)'}
+                </div>
+              </div>
+
+              <div className="rounded-lg border border-[#2a2420] bg-[#181513] p-3">
+                <div className="text-[11px] text-[#8c8278]">Perm. Fast Mana</div>
+                <div
+                  className={`mt-1 font-mono text-sm font-semibold ${
+                    after.fastMana.length === 0
+                      ? 'text-[#b7cfa3]'
+                      : 'text-[#e09f94]'
+                  }`}
+                >
+                  {after.fastMana.length} stk
+                </div>
+                <div className="mt-0.5 truncate text-[10px] text-[#786e65]">
+                  {after.fastMana.length > 0
+                    ? `${after.fastMana.join(', ')} (B4+)`
+                    : '0 (B1–B3 kræver 0)'}
                 </div>
               </div>
 
@@ -4742,15 +4760,15 @@ function DeckHealthCheckPanel({
                   className={`mt-1 font-mono text-sm font-semibold ${
                     after.twoCardComboCount === 0
                       ? 'text-[#b7cfa3]'
-                      : 'text-[#e7cba0]'
+                      : 'text-[#e09f94]'
                   }`}
                 >
                   {after.twoCardComboCount} stk
                 </div>
                 <div className="mt-0.5 truncate text-[10px] text-[#786e65]">
                   {after.twoCardComboCount === 0
-                    ? 'Ingen pludselige loops'
-                    : `${detectedCombos.newUpgradeCombos.length} nye fra upgrades`}
+                    ? '0 (B1–B3 kræver 0)'
+                    : 'Sender deck i B4+'}
                 </div>
               </div>
 
@@ -4767,8 +4785,8 @@ function DeckHealthCheckPanel({
                 </div>
                 <div className="mt-0.5 truncate text-[10px] text-[#786e65]">
                   {after.mldCards.length > 0
-                    ? after.mldCards.join(', ')
-                    : 'Manabasen lades i fred'}
+                    ? `${after.mldCards.join(', ')} (B5)`
+                    : 'Nej (B1–B4 kræver 0)'}
                 </div>
               </div>
 
@@ -4786,7 +4804,7 @@ function DeckHealthCheckPanel({
                 <div className="mt-0.5 truncate text-[10px] text-[#786e65]">
                   {after.extraTurnCards.length > 0
                     ? after.extraTurnCards.join(', ')
-                    : 'Ingen ekstra-turs kort'}
+                    : 'Nej (B1–B3 kræver 0)'}
                 </div>
               </div>
             </div>

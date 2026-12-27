@@ -59,10 +59,10 @@ const BRACKET_META: Record<
   { name: string; expectedTurns: string }
 > = {
   1: { name: 'Exhibition (Tema)', expectedTurns: '9+ ture' },
-  2: { name: 'Core (Precon-niveau)', expectedTurns: '8+ ture' },
-  3: { name: 'Upgraded (Fokuseret)', expectedTurns: '6+ ture' },
-  4: { name: 'Optimized (High Power)', expectedTurns: '4+ ture' },
-  5: { name: 'cEDH (Turnering)', expectedTurns: 'Enhver tur' },
+  2: { name: 'Battlecruiser (Precon-niveau)', expectedTurns: '8+ ture' },
+  3: { name: 'Clash (Tuned Casual)', expectedTurns: '~7 ture' },
+  4: { name: 'High-Power', expectedTurns: '~5 ture' },
+  5: { name: 'Unlimited (cEDH)', expectedTurns: 'Enhver tur' },
 };
 
 const SALTY_KEYWORDS: { pattern: RegExp; weight: number; label: string }[] = [
@@ -284,43 +284,48 @@ export function analyzeDeckSnapshot(
   const recoveryRating: 'Lav' | 'Medium' | 'Høj' =
     recursion >= 7 ? 'Høj' : recursion >= 3 ? 'Medium' : 'Lav';
 
-  // Official WotC Commander Bracket Classification
+  // Latest Official WotC Commander Brackets Standard (1 Exhibition, 2 Battlecruiser, 3 Clash, 4 High-Power, 5 Unlimited)
+  //  - Bracket 1-2: 0 Game Changers, 0 Permanent Fast Mana, 0 2-card combos, 0 MLD, no extra-turn chaining
+  //  - Bracket 3 (Clash): 1-3 Game Changers (0 Permanent Fast Mana!), 0 2-card combos, 0 MLD, no extra-turn chaining
+  //  - Bracket 4 (High-Power): <=6 Game Changers (<=3 Permanent Fast Mana), 2-card combos & extra-turn chaining allowed, 0 MLD
+  //  - Bracket 5 (Unlimited): 7+ Game Changers, 4+ Permanent Fast Mana, or Mass Land Denial (MLD)
   let bracket: CommanderBracket = 2;
   let bracketReason =
-    'Ingen Game Changers, MLD eller 2-korts combos — ægte Precon-niveau.';
+    '0 Game Changers, 0 Fast Mana, ingen MLD og ingen 2-korts combos — rent Battlecruiser / Precon-niveau.';
 
   const gcCount = gameChangers.length;
+  const fmCount = fastMana.length;
   const hasMld = mldCards.length > 0;
 
-  if (gcCount >= 7 || (gcCount >= 4 && twoCardComboCount >= 2 && fastMana.length >= 3)) {
+  if (hasMld || gcCount >= 7 || fmCount >= 4) {
     bracket = 5;
-    bracketReason = `${gcCount} Game Changers + hurtig mana/combos (cEDH-niveau).`;
+    const reasons: string[] = [];
+    if (hasMld) reasons.push(`Mass Land Denial (${mldCards.join(', ')})`);
+    if (gcCount >= 7) reasons.push(`${gcCount} Game Changers (7+)`);
+    if (fmCount >= 4) reasons.push(`${fmCount} Permanent Fast Mana (4+)`);
+    bracketReason = reasons.join(' · ');
   } else if (
-    hasMld ||
+    fmCount >= 1 ||
+    twoCardComboCount >= 1 ||
     hasExtraTurnChaining ||
-    gcCount >= 4 ||
-    (twoCardComboCount >= 1 && gcCount >= 2)
+    gcCount >= 4
   ) {
     bracket = 4;
     const reasons: string[] = [];
-    if (hasMld) reasons.push(`Mass Land Denial (${mldCards[0]})`);
+    if (fmCount >= 1)
+      reasons.push(`${fmCount}/3 Permanent Fast Mana (${fastMana.join(', ')})`);
+    if (twoCardComboCount >= 1)
+      reasons.push(`${twoCardComboCount}× 2-korts combo (Bracket 4+)`);
     if (hasExtraTurnChaining) reasons.push('Extra-Turn Chaining');
-    if (gcCount >= 4) reasons.push(`${gcCount} Game Changers (4+)`);
-    if (twoCardComboCount >= 1 && gcCount >= 2)
-      reasons.push('2-korts combo + Game Changers');
+    if (gcCount >= 4) reasons.push(`${gcCount}/6 Game Changers`);
     bracketReason = reasons.join(' · ');
-  } else if (gcCount >= 1 || twoCardComboCount >= 1 || fastMana.length >= 1) {
+  } else if (gcCount >= 1) {
     bracket = 3;
-    const reasons: string[] = [];
-    if (gcCount >= 1) reasons.push(`${gcCount}/3 Game Changers (${gameChangers.join(', ')})`);
-    if (twoCardComboCount >= 1) reasons.push(`${twoCardComboCount}× 2-korts combo`);
-    if (fastMana.length >= 1 && gcCount === 0)
-      reasons.push(`Fast Mana (${fastMana.join(', ')})`);
-    bracketReason = reasons.join(' · ');
+    bracketReason = `${gcCount}/3 Game Changers uden Permanent Fast Mana eller 2-korts combos (${gameChangers.join(', ')})`;
   } else {
     bracket = 2;
     bracketReason =
-      '0 Game Changers, ingen MLD og ingen 2-korts combos — rent Precon / Core-niveau.';
+      '0 Game Changers, 0 Permanent Fast Mana, ingen MLD og ingen 2-korts combos — Battlecruiser / Precon-niveau.';
   }
 
   return {
