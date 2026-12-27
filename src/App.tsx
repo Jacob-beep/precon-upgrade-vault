@@ -69,6 +69,7 @@ import {
   fetchCommanderThemesAndSynergy,
   fetchEdhrecThemeCardNames,
 } from './services/edhrecService';
+import { buildDeepUpgradeAnalysis } from './services/deepDeckAnalysis';
 
 interface PreconDefinition {
   id: string;
@@ -2564,12 +2565,22 @@ export default function App() {
               )}
             </div>
 
-            {/* CALM DECK-TJEK & LAVTHÆNGENDE FRUGTER PANEL */}
+            {/* CALM DECK-TJEK, UPGRADE DIAGNOSIS & DEEP RULE 0 ANALYSIS PANEL */}
             {showDeckCheckPanel && assembledFullDeck.totalCount > 0 && (
               <DeckHealthCheckPanel
                 cards={assembledFullDeck.allCards}
-                totalCount={assembledFullDeck.totalCount}
-                budgetRemaining={Math.max(0, budgetLimit - totalPointsUsed)}
+                beforeCards={beforeAfterSummary?.beforeCards || null}
+                engineConfig={engineConfig}
+                detectedCombos={detectedCombos}
+                commanderNames={basePreconEntries
+                  .filter((e) => e.isCommander)
+                  .map((e) => e.name)}
+                themes={
+                  commanderEdhrec?.themes.map((t) => t.label) || []
+                }
+                newCardsAddedCount={totalCardsAdded}
+                pointsUsed={totalPointsUsed}
+                budgetLimit={budgetLimit}
               />
             )}
 
@@ -4387,183 +4398,143 @@ function DeckImpactStatsCard({
 }
 
 /**
- * Calm EDH Health Check + Low-Hanging Fruit Panel ("Deck-Tjek")
- * Uses modern Commander (EDH) benchmarks:
- *  - Lands: 36-38 | Ramp: 10-12 | Draw: 10-12 | Removal: 10-12 (incl. 2-3 wipes) | Avg CMC <= 3.3
+ * Calm 2-Tab EDH Health Check + Deep Before/After Upgrade Analysis & Rule 0 Panel ("Deck-Tjek")
+ * Inspired by DeckDisclosurePanel, DeckAdvancedStats & DeckReports.
  */
 function DeckHealthCheckPanel({
   cards,
-  totalCount,
-  budgetRemaining,
+  beforeCards,
+  engineConfig,
+  detectedCombos,
+  commanderNames,
+  themes,
+  newCardsAddedCount,
+  pointsUsed,
+  budgetLimit,
 }: {
   cards: {
     name: string;
     count: number;
+    isCommander?: boolean;
     card?: EngineCardInput;
     category: string;
   }[];
-  totalCount: number;
-  budgetRemaining: number;
+  beforeCards: {
+    card: EngineCardInput;
+    count: number;
+    isCommander?: boolean;
+  }[] | null;
+  engineConfig: EngineConfig;
+  detectedCombos: {
+    newUpgradeCombos: DetectedTwoCardCombo[];
+    preconNativeCombos: DetectedTwoCardCombo[];
+  };
+  commanderNames: string[];
+  themes: string[];
+  newCardsAddedCount: number;
+  pointsUsed: number;
+  budgetLimit: number;
 }) {
-  let lands = 0;
-  let tappedLands = 0;
-  let ramp = 0;
-  let draw = 0;
-  let removal = 0;
-  let boardWipes = 0;
-  let cmcSum = 0;
-  let nonLandCount = 0;
-  let highCmcCount = 0;
-  let resolvedCount = 0;
+  const [tab, setTab] = useState<'flow' | 'deep'>('flow');
+  const [copiedPitch, setCopiedPitch] = useState(false);
 
-  for (const item of cards) {
-    const c = item.card;
-    if (!c) continue;
-    resolvedCount += item.count;
-    const tl = (c.type_line || '').toLowerCase();
-    const ot = (c.oracle_text || '').toLowerCase();
+  const deep = useMemo(
+    () =>
+      buildDeepUpgradeAnalysis({
+        afterItems: cards,
+        beforeItems: beforeCards,
+        engineConfig,
+        detectedCombos,
+        commanderNames,
+        themes,
+        newCardsAddedCount,
+        pointsUsed,
+        budgetLimit,
+      }),
+    [
+      cards,
+      beforeCards,
+      engineConfig,
+      detectedCombos,
+      commanderNames,
+      themes,
+      newCardsAddedCount,
+      pointsUsed,
+      budgetLimit,
+    ]
+  );
 
-    if (tl.includes('land')) {
-      lands += item.count;
-      if (ot.includes('enters tapped') || ot.includes('enters the battlefield tapped')) {
-        tappedLands += item.count;
-      }
-      continue;
-    }
+  const { after, before } = deep;
 
-    const cmc = c.cmc || 0;
-    cmcSum += cmc * item.count;
-    nonLandCount += item.count;
-    if (cmc >= 6) highCmcCount += item.count;
-
-    if (
-      ot.includes('add {') ||
-      (ot.includes('search your library for') && ot.includes('land')) ||
-      ot.includes('treasure token')
-    ) {
-      ramp += item.count;
-    }
-
-    if (
-      ot.includes('draw a card') ||
-      ot.includes('draw two') ||
-      ot.includes('draw three') ||
-      ot.includes('draw x') ||
-      ot.includes('draw cards') ||
-      ot.includes('exile the top') && ot.includes('you may play')
-    ) {
-      draw += item.count;
-    }
-
-    if (
-      ot.includes('destroy all') ||
-      ot.includes('exile all') ||
-      ot.includes('all creatures get -') ||
-      ot.includes('each player sacrifices')
-    ) {
-      boardWipes += item.count;
-      removal += item.count;
-    } else if (
-      ot.includes('destroy target') ||
-      ot.includes('exile target') ||
-      ot.includes('counter target') ||
-      ot.includes('return target') && ot.includes("owner's hand")
-    ) {
-      removal += item.count;
-    }
-  }
-
-  if (resolvedCount < 40) {
+  if (after.resolvedCards < 40) {
     return (
       <div className="rounded-xl border border-[#2c2622] bg-[#1e1a17] p-4 text-xs text-[#9c9186]">
-        Analyserer korttekst for at tjekke Lands, Ramp, Korttræk, Removal og Mana-kurve...
+        Analyserer korttekst for at tjekke Flow, Roller, Commander Bracket og dine opgraderinger...
       </div>
     );
   }
 
-  const avgCmc = nonLandCount > 0 ? cmcSum / nonLandCount : 0;
-
   type Status = 'ok' | 'warn' | 'low';
+  const formatDelta = (nowVal: number, oldVal?: number) => {
+    if (oldVal === undefined) return '';
+    const d = nowVal - oldVal;
+    if (d === 0) return '';
+    return d > 0 ? ` (+${d})` : ` (${d})`;
+  };
+
   const pillars: {
     label: string;
     value: string;
+    delta: string;
     target: string;
     status: Status;
   }[] = [
     {
       label: 'Lands',
-      value: `${lands}`,
+      value: `${after.lands}`,
+      delta: formatDelta(after.lands, before?.lands),
       target: 'Precon: 36–39',
-      status: lands >= 36 && lands <= 39 ? 'ok' : lands >= 34 && lands <= 41 ? 'warn' : 'low',
+      status:
+        after.lands >= 36 && after.lands <= 39
+          ? 'ok'
+          : after.lands >= 34 && after.lands <= 41
+          ? 'warn'
+          : 'low',
     },
     {
       label: 'Ramp (Mana)',
-      value: `${ramp}`,
+      value: `${after.ramp}`,
+      delta: formatDelta(after.ramp, before?.ramp),
       target: 'Precon: 8–12',
-      status: ramp >= 8 ? 'ok' : ramp >= 6 ? 'warn' : 'low',
+      status: after.ramp >= 8 ? 'ok' : after.ramp >= 6 ? 'warn' : 'low',
     },
     {
       label: 'Korttræk (Draw)',
-      value: `${draw}`,
+      value: `${after.draw}`,
+      delta: formatDelta(after.draw, before?.draw),
       target: 'Precon: 8–12',
-      status: draw >= 8 ? 'ok' : draw >= 6 ? 'warn' : 'low',
+      status: after.draw >= 8 ? 'ok' : after.draw >= 6 ? 'warn' : 'low',
     },
     {
       label: 'Svar & Removal',
-      value: `${removal} (${boardWipes} wipes)`,
+      value: `${after.removal} (${after.boardWipes} wipes)`,
+      delta: formatDelta(after.removal, before?.removal),
       target: 'Precon: 8–12',
-      status: removal >= 8 ? 'ok' : removal >= 6 ? 'warn' : 'low',
+      status: after.removal >= 8 ? 'ok' : after.removal >= 6 ? 'warn' : 'low',
     },
     {
       label: 'Gns. Mana (CMC)',
-      value: avgCmc.toFixed(2),
+      value: after.avgCmc.toFixed(2),
+      delta:
+        before && Math.abs(after.avgCmc - before.avgCmc) >= 0.01
+          ? ` (${after.avgCmc - before.avgCmc > 0 ? '+' : ''}${(
+              after.avgCmc - before.avgCmc
+            ).toFixed(2)})`
+          : '',
       target: 'Roligt flow: < 3.6',
-      status: avgCmc <= 3.6 ? 'ok' : avgCmc <= 3.9 ? 'warn' : 'low',
+      status: after.avgCmc <= 3.6 ? 'ok' : after.avgCmc <= 3.9 ? 'warn' : 'low',
     },
   ];
-
-  const fruits: string[] = [];
-  if (totalCount !== 100) {
-    fruits.push(
-      totalCount > 100
-        ? `Decket har ${totalCount} kort — tag ${totalCount - 100} kort ud for at ramme 100.`
-        : `Decket har kun ${totalCount} kort — der mangler ${100 - totalCount} kort til 100.`
-    );
-  }
-  if (tappedLands >= 13) {
-    fruits.push(
-      `Du har ${tappedLands} tapped lands — et par ekstra basic lands eller billige untapped lands kan give et mere glidende spil, uden at skrue power-niveauet op.`
-    );
-  }
-  if (highCmcCount >= 9) {
-    fruits.push(
-      `Decket har ${highCmcCount} tunge kort (6+ mana) — hvis nogle af dem ikke passer til deckets hovedtema, kan billigere synergi-kort give et bedre flow.`
-    );
-  }
-  if (draw < 7) {
-    fruits.push(
-      `Kun ${draw} korttræk — et par ekstra draw-kort i deckets eget tema hjælper dig med altid at have noget sjovt at spille.`
-    );
-  }
-  if (ramp < 7) {
-    fruits.push(
-      `Kun ${ramp} ramp-kort — et par ekstra mana-kort hjælper decket med at gøre sin ting mere stabilt.`
-    );
-  }
-  if (boardWipes < 2) {
-    fruits.push(
-      `Kun ${boardWipes} board wipe${boardWipes === 1 ? '' : 's'} — 2 wipes er rart at have i baghånden, hvis bordet løber løbsk.`
-    );
-  }
-  if (fruits.length === 0) {
-    fruits.push(
-      `Balancen og flowet sidder lige i skabet til Precon-niveau! ${
-        budgetRemaining >= 5
-          ? `Du har stadig ${budgetRemaining.toFixed(1)} pt tilbage, hvis du vil tilføje flere sjove synergi-kort til deckets tema.`
-          : 'Decket ser både sjovt, stabilt og kampklart ud.'
-      }`
-    );
-  }
 
   const dotClass = (s: Status) =>
     s === 'ok'
@@ -4572,50 +4543,317 @@ function DeckHealthCheckPanel({
       ? 'bg-amber-400'
       : 'bg-rose-400';
 
+  const deepMetrics = [
+    {
+      label: 'Value Engines',
+      now: `${after.engines}`,
+      delta: formatDelta(after.engines, before?.engines),
+      hint: 'Løbende værdi hver tur',
+    },
+    {
+      label: 'Beskyttelse',
+      now: `${after.protection}`,
+      delta: formatDelta(after.protection, before?.protection),
+      hint: 'Hexproof / Ward / Indestr.',
+    },
+    {
+      label: 'Recovery (Graveyard)',
+      now: `${after.recoveryRating} (${after.recursion})`,
+      delta: formatDelta(after.recursion, before?.recursion),
+      hint: 'Evne til at rejse sig efter wipes',
+    },
+    {
+      label: 'Tapped Lands',
+      now: `${after.tappedLands}`,
+      delta: formatDelta(after.tappedLands, before?.tappedLands),
+      hint: 'Lande der kommer ind tapped',
+    },
+    {
+      label: 'Tutors',
+      now: `${after.tutors}`,
+      delta: formatDelta(after.tutors, before?.tutors),
+      hint: 'Søger specifikke kort frem',
+    },
+    {
+      label: 'Salt-niveau',
+      now: `${after.saltLabel} (${after.saltScore}/100)`,
+      delta: formatDelta(after.saltScore, before?.saltScore),
+      hint:
+        after.saltDrivers.length > 0
+          ? after.saltDrivers.slice(0, 2).join(', ')
+          : 'Fair & behageligt at møde',
+    },
+  ];
+
   return (
-    <div className="grid grid-cols-1 gap-5 rounded-xl border border-[#2c2622] bg-[#1e1a17] p-5 md:grid-cols-2">
-      {/* Left: 5 Precon Flow Pillars */}
-      <div className="space-y-2.5">
-        <div className="text-xs font-semibold text-[#f3efe9]">
-          Deck-Flow & Balance (Precon-niveau)
+    <div className="space-y-4 rounded-xl border border-[#2c2622] bg-[#1e1a17] p-5">
+      {/* Header + 2 Quiet Sub-Tabs + Live Bracket Badge */}
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#27221e] pb-3.5">
+        <div className="flex items-center gap-1 rounded-lg bg-[#151210] p-1 text-xs">
+          <button
+            type="button"
+            onClick={() => setTab('flow')}
+            className={`rounded-md px-3 py-1.5 font-medium transition ${
+              tab === 'flow'
+                ? 'bg-[#2e2722] text-[#f3efe9]'
+                : 'text-[#8c8278] hover:text-[#d6cec5]'
+            }`}
+          >
+            1. Flow & Dine Opgraderinger
+          </button>
+          <button
+            type="button"
+            onClick={() => setTab('deep')}
+            className={`rounded-md px-3 py-1.5 font-medium transition ${
+              tab === 'deep'
+                ? 'bg-[#2e2722] text-[#e7cba0]'
+                : 'text-[#8c8278] hover:text-[#d6cec5]'
+            }`}
+          >
+            2. Dyb Analyse, Bracket & Rule 0
+          </button>
         </div>
-        <div className="space-y-2 text-xs">
-          {pillars.map((p) => (
-            <div
-              key={p.label}
-              className="flex items-center justify-between rounded-lg border border-[#28221e] bg-[#181513] px-3 py-2"
-            >
-              <span className="flex items-center gap-2 text-[#d6cec5]">
-                <span className={`h-2 w-2 rounded-full ${dotClass(p.status)}`} />
-                {p.label}
-              </span>
-              <span className="flex items-center gap-2.5">
-                <span className="text-[11px] text-[#786e65]">{p.target}</span>
-                <span className="font-mono font-semibold text-[#f3efe9]">
-                  {p.value}
-                </span>
-              </span>
-            </div>
-          ))}
+
+        <div className="flex items-center gap-2 text-xs">
+          <span className="rounded-lg border border-[#3d332a] bg-[#181513] px-2.5 py-1 font-medium text-[#e7cba0]">
+            {before && before.bracket !== after.bracket
+              ? `Bracket ${before.bracket} → Bracket ${after.bracket} · ${after.bracketName}`
+              : `Bracket ${after.bracket} · ${after.bracketName}`}
+          </span>
+          <span className="hidden text-[11px] text-[#8c8278] sm:inline">
+            Forventet spil: {after.expectedTurns}
+          </span>
         </div>
       </div>
 
-      {/* Right: Low-Hanging Fruit */}
-      <div className="space-y-2.5 border-t border-[#27221e] pt-4 md:border-t-0 md:border-l md:pt-0 md:pl-5">
-        <div className="text-xs font-semibold text-[#e7cba0]">
-          Lavthængende frugter
+      {tab === 'flow' ? (
+        <div className="space-y-4">
+          {/* Upgrade Diagnosis Banner (What your specific swaps changed!) */}
+          <div className="space-y-2">
+            <div className="text-xs font-semibold text-[#e7cba0]">
+              Effekten af dine opgraderinger (Før → Nu)
+            </div>
+            <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
+              {deep.upgradeDiagnosis.map((diag, i) => (
+                <div
+                  key={i}
+                  className={`rounded-lg border px-3.5 py-2.5 text-xs leading-relaxed ${
+                    diag.tone === 'warn'
+                      ? 'border-[#573a32] bg-[#241917] text-[#e5b8ad]'
+                      : diag.tone === 'good'
+                      ? 'border-[#333d2e] bg-[#191e17] text-[#cce0be]'
+                      : 'border-[#2c2622] bg-[#181513] text-[#b5aa9e]'
+                  }`}
+                >
+                  {diag.text}
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-5 pt-1 md:grid-cols-2">
+            {/* Left: 5 Precon Flow Pillars with Before -> Now delta */}
+            <div className="space-y-2.5">
+              <div className="text-xs font-semibold text-[#f3efe9]">
+                Deck-Flow & Balance (Precon-niveau)
+              </div>
+              <div className="space-y-2 text-xs">
+                {pillars.map((p) => (
+                  <div
+                    key={p.label}
+                    className="flex items-center justify-between rounded-lg border border-[#28221e] bg-[#181513] px-3 py-2"
+                  >
+                    <span className="flex items-center gap-2 text-[#d6cec5]">
+                      <span
+                        className={`h-2 w-2 rounded-full ${dotClass(p.status)}`}
+                      />
+                      {p.label}
+                    </span>
+                    <span className="flex items-center gap-2.5">
+                      <span className="text-[11px] text-[#786e65]">
+                        {p.target}
+                      </span>
+                      <span className="font-mono font-semibold text-[#f3efe9]">
+                        {p.value}
+                        {p.delta && (
+                          <span className="ml-1 text-[11px] text-[#c6a36e]">
+                            {p.delta}
+                          </span>
+                        )}
+                      </span>
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {/* Right: Low-Hanging Fruit */}
+            <div className="space-y-2.5 border-t border-[#27221e] pt-4 md:border-t-0 md:border-l md:pt-0 md:pl-5">
+              <div className="text-xs font-semibold text-[#e7cba0]">
+                Lavthængende frugter (uden power-creep)
+              </div>
+              <ul className="space-y-2 text-xs leading-relaxed text-[#b5aa9e]">
+                {deep.lowHangingFruits.map((tip, idx) => (
+                  <li
+                    key={idx}
+                    className="rounded-lg border border-[#2a2420] bg-[#181513] px-3 py-2"
+                  >
+                    {tip}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          </div>
         </div>
-        <ul className="space-y-2 text-xs leading-relaxed text-[#b5aa9e]">
-          {fruits.slice(0, 4).map((tip, idx) => (
-            <li
-              key={idx}
-              className="rounded-lg border border-[#2a2420] bg-[#181513] px-3 py-2"
-            >
-              {tip}
-            </li>
-          ))}
-        </ul>
-      </div>
+      ) : (
+        <div className="space-y-5 text-xs">
+          {/* 1. Commander Bracket Official Criteria Check */}
+          <div className="space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="font-semibold text-[#f3efe9]">
+                Commander Bracket & Liga-Kriterier
+              </span>
+              <span className="text-[11px] text-[#9c9186]">
+                {after.bracketReason}
+              </span>
+            </div>
+            <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+              <div className="rounded-lg border border-[#2a2420] bg-[#181513] p-3">
+                <div className="text-[11px] text-[#8c8278]">Game Changers</div>
+                <div
+                  className={`mt-1 font-mono text-sm font-semibold ${
+                    after.gameChangers.length === 0
+                      ? 'text-[#b7cfa3]'
+                      : 'text-[#e7cba0]'
+                  }`}
+                >
+                  {after.gameChangers.length} stk
+                </div>
+                <div className="mt-0.5 truncate text-[10px] text-[#786e65]">
+                  {after.gameChangers.length > 0
+                    ? after.gameChangers.join(', ')
+                    : 'Ingen (Bracket 1–2 OK)'}
+                </div>
+              </div>
+
+              <div className="rounded-lg border border-[#2a2420] bg-[#181513] p-3">
+                <div className="text-[11px] text-[#8c8278]">2-Korts Combos</div>
+                <div
+                  className={`mt-1 font-mono text-sm font-semibold ${
+                    after.twoCardComboCount === 0
+                      ? 'text-[#b7cfa3]'
+                      : 'text-[#e7cba0]'
+                  }`}
+                >
+                  {after.twoCardComboCount} stk
+                </div>
+                <div className="mt-0.5 truncate text-[10px] text-[#786e65]">
+                  {after.twoCardComboCount === 0
+                    ? 'Ingen pludselige loops'
+                    : `${detectedCombos.newUpgradeCombos.length} nye fra upgrades`}
+                </div>
+              </div>
+
+              <div className="rounded-lg border border-[#2a2420] bg-[#181513] p-3">
+                <div className="text-[11px] text-[#8c8278]">Mass Land Denial</div>
+                <div
+                  className={`mt-1 font-mono text-sm font-semibold ${
+                    after.mldCards.length === 0
+                      ? 'text-[#b7cfa3]'
+                      : 'text-[#e09f94]'
+                  }`}
+                >
+                  {after.mldCards.length === 0 ? 'Nej' : 'Ja'}
+                </div>
+                <div className="mt-0.5 truncate text-[10px] text-[#786e65]">
+                  {after.mldCards.length > 0
+                    ? after.mldCards.join(', ')
+                    : 'Manabasen lades i fred'}
+                </div>
+              </div>
+
+              <div className="rounded-lg border border-[#2a2420] bg-[#181513] p-3">
+                <div className="text-[11px] text-[#8c8278]">Extra-Turn Chains</div>
+                <div
+                  className={`mt-1 font-mono text-sm font-semibold ${
+                    !after.hasExtraTurnChaining
+                      ? 'text-[#b7cfa3]'
+                      : 'text-[#e09f94]'
+                  }`}
+                >
+                  {after.hasExtraTurnChaining ? 'Muligt' : 'Nej'}
+                </div>
+                <div className="mt-0.5 truncate text-[10px] text-[#786e65]">
+                  {after.extraTurnCards.length > 0
+                    ? after.extraTurnCards.join(', ')
+                    : 'Ingen ekstra-turs kort'}
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* 2. Deep Engine, Resilience & Salt Grid (Before -> Now) */}
+          <div className="space-y-2.5">
+            <div className="font-semibold text-[#f3efe9]">
+              Motor, Modstandsdygtighed & Spiloplevelse (Før → Nu)
+            </div>
+            <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
+              {deepMetrics.map((m) => (
+                <div
+                  key={m.label}
+                  className="rounded-lg border border-[#2a2420] bg-[#181513] p-3"
+                >
+                  <div className="text-[11px] text-[#9c9186]">{m.label}</div>
+                  <div className="mt-1 font-mono text-sm font-semibold text-[#f3efe9]">
+                    {m.now}
+                    {m.delta && (
+                      <span className="ml-1.5 text-xs text-[#c6a36e]">
+                        {m.delta}
+                      </span>
+                    )}
+                  </div>
+                  <div className="mt-0.5 truncate text-[10px] text-[#786e65]">
+                    {m.hint}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {/* 3. Rule 0 Pregame Pitch (with 1-click Copy) */}
+          <div className="rounded-xl border border-[#3a3129] bg-[#181513] p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="font-semibold text-[#e7cba0]">
+                Rule 0 Præsentation (hvad modstanderne kan forvente)
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  navigator.clipboard.writeText(deep.ruleZeroPitch);
+                  setCopiedPitch(true);
+                  setTimeout(() => setCopiedPitch(false), 2000);
+                }}
+                className="inline-flex items-center gap-1 rounded-md border border-[#3a322c] bg-[#241f1b] px-2.5 py-1 text-[11px] text-[#d6cec5] hover:border-[#c6a36e] hover:text-[#f3efe9]"
+              >
+                {copiedPitch ? (
+                  <>
+                    <Check className="h-3 w-3 text-[#b7cfa3]" />
+                    Kopieret
+                  </>
+                ) : (
+                  <>
+                    <Copy className="h-3 w-3" />
+                    Kopiér tekst
+                  </>
+                )}
+              </button>
+            </div>
+            <p className="mt-2 leading-relaxed text-[#d6cec5] italic">
+              {deep.ruleZeroPitch}
+            </p>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
