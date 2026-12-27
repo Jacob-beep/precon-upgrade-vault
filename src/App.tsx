@@ -985,10 +985,21 @@ export default function App() {
     };
     let upgradeImpactSum = 0;
     let retainedImpactSum = 0;
+    let upgradeUsdSum = 0;
+    let totalUsdSum = 0;
 
     for (const c of allCards) {
       broadCounts[c.broadGroup] += c.count;
       if (c.card) {
+        const unitUsd = Number(c.card.lowest_usd) || 0;
+        totalUsdSum += unitUsd * c.count;
+        if (c.isUpgrade) {
+          // Only count newly added copies toward upgrade USD
+          const cartItem = evaluatedCart.find((i) =>
+            sameCardName(i.card.name, c.name)
+          );
+          upgradeUsdSum += unitUsd * (cartItem ? cartItem.count : c.count);
+        }
         const v = evaluateCardValue(c.card, engineConfig, c.isCommander);
         const imp = (v.isBasicLand ? 2 : v.rawImpact) * c.count;
         if (c.isUpgrade) upgradeImpactSum += imp;
@@ -1004,6 +1015,8 @@ export default function App() {
       broadCounts,
       upgradeImpactSum: Math.round(upgradeImpactSum * 10) / 10,
       retainedImpactSum: Math.round(retainedImpactSum * 10) / 10,
+      upgradeUsd: Math.round(upgradeUsdSum * 100) / 100,
+      totalUsd: Math.round(totalUsdSum * 100) / 100,
     };
   }, [
     basePreconEntries,
@@ -1056,9 +1069,22 @@ export default function App() {
       afterList.push({ card: item.card, count: item.count, isCommander: false });
     }
 
+    let beforeUsd = 0;
+    for (const b of beforeList) {
+      beforeUsd += (Number(b.card.lowest_usd) || 0) * b.count;
+    }
+    let afterUsd = 0;
+    for (const a of afterList) {
+      afterUsd += (Number(a.card.lowest_usd) || 0) * a.count;
+    }
+
     return {
       before: evaluateFullDeck(beforeList, engineConfig),
       after: evaluateFullDeck(afterList, engineConfig),
+      beforeCards: beforeList,
+      afterCards: afterList,
+      beforeUsd: Math.round(beforeUsd * 100) / 100,
+      afterUsd: Math.round(afterUsd * 100) / 100,
     };
   }, [basePreconEntries, resolvedPreconCards, cuts, cart, engineConfig]);
 
@@ -1866,7 +1892,26 @@ export default function App() {
                 </button>
               </div>
 
-              <div className="flex items-center gap-4 text-[#9c9186]">
+              <div className="flex flex-wrap items-center gap-4 text-[#9c9186]">
+                {totalCardsAdded > 0 && (
+                  <span title="Anslået laveste Scryfall-pris på dine tilføjede kort">
+                    Nye kort:{' '}
+                    <strong className="font-mono text-[#e7cba0]">
+                      ${assembledFullDeck.upgradeUsd.toFixed(2)}
+                    </strong>{' '}
+                    <span className="text-[11px] text-[#786e65]">
+                      (~{Math.round(assembledFullDeck.upgradeUsd * 6.9)} kr.)
+                    </span>
+                  </span>
+                )}
+                {assembledFullDeck.totalUsd > 0 && (
+                  <span title="Samlet anslået laveste Scryfall-pris på hele decket">
+                    Deck:{' '}
+                    <strong className="font-mono text-[#d6cec5]">
+                      ${assembledFullDeck.totalUsd.toFixed(2)}
+                    </strong>
+                  </span>
+                )}
                 <span>
                   Kort:{' '}
                   <strong
@@ -2234,7 +2279,16 @@ export default function App() {
                     )}
                   </div>
                   <p className="mt-0.5 text-xs text-[#9c9186]">
-                    {assembledFullDeck.totalCount} kort i alt · {totalCardsAdded} nye kort tilføjet ({totalPointsUsed.toFixed(1)} / {budgetLimit} pt) · {totalCardsCut} kort taget ud
+                    {assembledFullDeck.totalCount} kort i alt · {totalCardsAdded} nye kort tilføjet ({totalPointsUsed.toFixed(1)} / {budgetLimit} pt
+                    {totalCardsAdded > 0
+                      ? ` · $${assembledFullDeck.upgradeUsd.toFixed(2)} / ~${Math.round(assembledFullDeck.upgradeUsd * 6.9)} kr.`
+                      : ''}
+                    ) · {totalCardsCut} kort taget ud
+                    {assembledFullDeck.totalUsd > 0 && (
+                      <span className="ml-1.5 text-[#b5aa9e]">
+                        · Samlet deck: ${assembledFullDeck.totalUsd.toFixed(2)} (~{Math.round(assembledFullDeck.totalUsd * 6.9)} kr.)
+                      </span>
+                    )}
                     {assembledFullDeck.totalCount !== 100 && basePreconEntries.length > 0 && (
                       <span className="ml-2 text-[#e09f7d]">
                         ({assembledFullDeck.totalCount > 100
@@ -2526,6 +2580,9 @@ export default function App() {
                 newCardsCount={totalCardsAdded}
                 upgradeImpact={assembledFullDeck.upgradeImpactSum}
                 retainedImpact={assembledFullDeck.retainedImpactSum}
+                upgradeUsd={assembledFullDeck.upgradeUsd}
+                totalUsd={assembledFullDeck.totalUsd}
+                allCards={assembledFullDeck.allCards}
                 broadCounts={assembledFullDeck.broadCounts}
                 beforeAfter={beforeAfterSummary}
               />
@@ -3638,18 +3695,70 @@ export default function App() {
   );
 }
 
+function countDeckPillars(
+  items: { card?: EngineCardInput; count: number }[]
+): { ramp: number; draw: number; removal: number } {
+  let ramp = 0;
+  let draw = 0;
+  let removal = 0;
+  for (const { card: c, count } of items) {
+    if (!c) continue;
+    const tl = (c.type_line || '').toLowerCase();
+    if (tl.includes('land')) continue;
+    const ot = (c.oracle_text || '').toLowerCase();
+
+    if (
+      ot.includes('add {') ||
+      (ot.includes('search your library for') && ot.includes('land')) ||
+      ot.includes('treasure token')
+    ) {
+      ramp += count;
+    }
+    if (
+      ot.includes('draw a card') ||
+      ot.includes('draw two') ||
+      ot.includes('draw three') ||
+      ot.includes('draw x') ||
+      ot.includes('draw cards') ||
+      (ot.includes('exile the top') && ot.includes('you may play'))
+    ) {
+      draw += count;
+    }
+    if (
+      ot.includes('destroy all') ||
+      ot.includes('exile all') ||
+      ot.includes('all creatures get -') ||
+      ot.includes('each player sacrifices') ||
+      ot.includes('destroy target') ||
+      ot.includes('exile target') ||
+      ot.includes('counter target') ||
+      (ot.includes('return target') && ot.includes("owner's hand"))
+    ) {
+      removal += count;
+    }
+  }
+  return { ramp, draw, removal };
+}
+
 /**
- * Calm SVG Donut / Pie Chart + Upgrade Impact Stats Panel for Step 3
- * Shows:
- *  1) Donut Chart of how much of the deck's total Card Impact comes from NEW Upgrades vs Original Precon
+ * Calm SVG Donut / Pie Chart + Pricing + edhpowerlevel.com-inspired Charts Panel
+ * Row 1:
+ *  1) Donut Chart of Upgrade Impact Share + Price of New Upgrades (USD & ~DKK)
  *  2) Donut Chart of Card Type composition (Creatures, Spells, Artifacts/Ench, Lands)
- *  3) Before -> After Power Level, Deck Score & Average Mana Cost (CMC)
+ *  3) Before -> After Power Level, Deck Score, Avg CMC, Total Mana Value & Full Deck Price
+ * Row 2 (3 edhpowerlevel.com-style charts in Varm Espresso):
+ *  4) Mana Curve Stacked Bar Chart (0..6+) with Precon vs New Upgrades + Tipping Point badge
+ *  5) Color Balance: Mana Pip Demand vs Land/Rock Production (W/U/B/R/G)
+ *  6) Strength & Flow Profile (Before vs After bars for Efficiency %, Ramp, Draw & Removal)
  */
 function DeckImpactStatsCard({
   totalCards,
   newCardsCount,
   upgradeImpact,
   retainedImpact,
+  upgradeUsd,
+  totalUsd,
+  allCards,
   broadCounts,
   beforeAfter,
 }: {
@@ -3657,6 +3766,15 @@ function DeckImpactStatsCard({
   newCardsCount: number;
   upgradeImpact: number;
   retainedImpact: number;
+  upgradeUsd: number;
+  totalUsd: number;
+  allCards: {
+    name: string;
+    count: number;
+    isUpgrade: boolean;
+    category: string;
+    card?: EngineCardInput;
+  }[];
   broadCounts: {
     Creatures: number;
     Spells: number;
@@ -3666,6 +3784,10 @@ function DeckImpactStatsCard({
   beforeAfter: {
     before: ReturnType<typeof evaluateFullDeck>;
     after: ReturnType<typeof evaluateFullDeck>;
+    beforeCards: { card: EngineCardInput; count: number }[];
+    afterCards: { card: EngineCardInput; count: number }[];
+    beforeUsd: number;
+    afterUsd: number;
   } | null;
 }) {
   const totalImp = Math.max(1, upgradeImpact + retainedImpact);
@@ -3700,173 +3822,565 @@ function DeckImpactStatsCard({
   const scoreDelta = beforeAfter
     ? beforeAfter.after.score - beforeAfter.before.score
     : 0;
+  const usdDelta = beforeAfter
+    ? beforeAfter.afterUsd - beforeAfter.beforeUsd
+    : 0;
+
+  // --- CHART 1: MANA CURVE (0, 1, 2, 3, 4, 5, 6+) ---
+  const curveLabels = ['0', '1', '2', '3', '4', '5', '6+'];
+  const curveBase = [0, 0, 0, 0, 0, 0, 0];
+  const curveNew = [0, 0, 0, 0, 0, 0, 0];
+
+  for (const item of allCards) {
+    const c = item.card;
+    if (!c) continue;
+    if ((c.type_line || '').toLowerCase().includes('land')) continue;
+    const bucket = Math.min(6, Math.max(0, Math.floor(c.cmc || 0)));
+    if (item.isUpgrade) curveNew[bucket] += item.count;
+    else curveBase[bucket] += item.count;
+  }
+  const maxCurveBar = Math.max(
+    1,
+    ...curveLabels.map((_, idx) => curveBase[idx] + curveNew[idx])
+  );
+  const tippingBucket = beforeAfter
+    ? Math.min(6, Math.max(0, Math.round(beforeAfter.after.tippingPoint)))
+    : -1;
+
+  // --- CHART 2: COLOR BALANCE (MANA PIPS DEMAND VS MANA PRODUCTION) ---
+  const COLOR_META: {
+    code: 'W' | 'U' | 'B' | 'R' | 'G';
+    name: string;
+    barColor: string;
+  }[] = [
+    { code: 'W', name: 'Hvid (W)', barColor: '#e6dec8' },
+    { code: 'U', name: 'Blå (U)', barColor: '#7ea6c2' },
+    { code: 'B', name: 'Sort (B)', barColor: '#9c89a8' },
+    { code: 'R', name: 'Rød (R)', barColor: '#c97b6b' },
+    { code: 'G', name: 'Grøn (G)', barColor: '#88ad82' },
+  ];
+  const pipDemand: Record<'W' | 'U' | 'B' | 'R' | 'G', number> = {
+    W: 0,
+    U: 0,
+    B: 0,
+    R: 0,
+    G: 0,
+  };
+  const manaProd: Record<'W' | 'U' | 'B' | 'R' | 'G', number> = {
+    W: 0,
+    U: 0,
+    B: 0,
+    R: 0,
+    G: 0,
+  };
+
+  for (const item of allCards) {
+    const c = item.card;
+    if (!c) continue;
+    const tl = (c.type_line || '').toLowerCase();
+    const isLand = tl.includes('land');
+
+    // Count casting cost pips on spells
+    if (!isLand && c.mana_cost) {
+      const symbols = c.mana_cost.match(/\{[^}]+\}/g) || [];
+      for (const sym of symbols) {
+        const inner = sym.slice(1, -1).toUpperCase();
+        const matched = (['W', 'U', 'B', 'R', 'G'] as const).filter((col) =>
+          inner.includes(col)
+        );
+        if (matched.length === 1) {
+          pipDemand[matched[0]] += item.count;
+        } else if (matched.length > 1) {
+          // Hybrid pip: split weight evenly
+          for (const col of matched) {
+            pipDemand[col] += (0.5 * item.count);
+          }
+        }
+      }
+    }
+
+    // Count mana production from lands & non-land mana producers (rocks/dorks)
+    const ot = (c.oracle_text || '').toLowerCase();
+    const prodSet = new Set<'W' | 'U' | 'B' | 'R' | 'G'>();
+    if (Array.isArray(c.produced_mana)) {
+      for (const pm of c.produced_mana) {
+        const up = String(pm).toUpperCase();
+        if (up === 'W' || up === 'U' || up === 'B' || up === 'R' || up === 'G') {
+          prodSet.add(up);
+        }
+      }
+    }
+    if (prodSet.size === 0 && (isLand || ot.includes('add '))) {
+      if (tl.includes('plains') || ot.includes('{w}')) prodSet.add('W');
+      if (tl.includes('island') || ot.includes('{u}')) prodSet.add('U');
+      if (tl.includes('swamp') || ot.includes('{b}')) prodSet.add('B');
+      if (tl.includes('mountain') || ot.includes('{r}')) prodSet.add('R');
+      if (tl.includes('forest') || ot.includes('{g}')) prodSet.add('G');
+      if (ot.includes('one mana of any color') || ot.includes('mana of any color')) {
+        (['W', 'U', 'B', 'R', 'G'] as const).forEach((col) => {
+          if ((c.color_identity || []).includes(col) || isLand) prodSet.add(col);
+        });
+      }
+    }
+    // Weight lands at 1.0 and non-land mana rocks/dorks at 0.5
+    const weight = isLand ? 1 : 0.5;
+    prodSet.forEach((col) => {
+      manaProd[col] += item.count * weight;
+    });
+  }
+
+  const totalPipSum = Object.values(pipDemand).reduce((a, b) => a + b, 0);
+  const totalProdSum = Object.values(manaProd).reduce((a, b) => a + b, 0);
+  const activeColors = COLOR_META.filter(
+    (m) => pipDemand[m.code] > 0 || manaProd[m.code] > 0
+  );
+
+  // --- CHART 3: STRENGTH & FLOW PROFILE (BEFORE VS AFTER BARS) ---
+  const beforePillars = beforeAfter
+    ? countDeckPillars(beforeAfter.beforeCards)
+    : null;
+  const afterPillars = countDeckPillars(allCards);
+
+  const profileRows = [
+    {
+      label: 'Mana Efficiency',
+      beforeVal: beforeAfter ? Math.round(beforeAfter.before.efficiency * 10) : null,
+      afterVal: beforeAfter ? Math.round(beforeAfter.after.efficiency * 10) : 0,
+      maxVal: 100,
+      suffix: '%',
+    },
+    {
+      label: 'Ramp (Mana)',
+      beforeVal: beforePillars ? beforePillars.ramp : null,
+      afterVal: afterPillars.ramp,
+      maxVal: 16,
+      suffix: '',
+    },
+    {
+      label: 'Korttræk (Draw)',
+      beforeVal: beforePillars ? beforePillars.draw : null,
+      afterVal: afterPillars.draw,
+      maxVal: 16,
+      suffix: '',
+    },
+    {
+      label: 'Svar & Removal',
+      beforeVal: beforePillars ? beforePillars.removal : null,
+      afterVal: afterPillars.removal,
+      maxVal: 16,
+      suffix: '',
+    },
+  ];
 
   return (
-    <div className="grid grid-cols-1 gap-4 rounded-xl border border-[#2c2622] bg-[#1e1a17] p-5 md:grid-cols-3">
-      {/* 1. Upgrade Impact Share Donut (How much punch your new cards add!) */}
-      <div className="flex items-center gap-4">
-        <div className="relative h-20 w-20 shrink-0">
-          <svg viewBox="0 0 36 36" className="h-20 w-20">
-            <circle
-              cx="18"
-              cy="18"
-              r="15.9155"
-              fill="none"
-              stroke="#332c26"
-              strokeWidth="3.8"
-            />
-            <circle
-              cx="18"
-              cy="18"
-              r="15.9155"
-              fill="none"
-              stroke="#c6a36e"
-              strokeWidth="3.8"
-              strokeDasharray={`${upgImpSharePct} ${100 - upgImpSharePct}`}
-              strokeDashoffset="25"
-              strokeLinecap="round"
-            />
-          </svg>
-          <div className="absolute inset-0 flex flex-col items-center justify-center text-center">
-            <span className="font-mono text-xs font-bold text-[#e7cba0]">
-              {upgImpSharePct}%
-            </span>
-          </div>
-        </div>
-        <div className="text-xs">
-          <div className="font-semibold text-[#f3efe9]">
-            De nye korts Impact
-          </div>
-          <p className="mt-1 leading-relaxed text-[#9c9186]">
-            Dine <strong>{newCardsCount} nye kort</strong> ({newCardsSharePct}% af decket) leverer{' '}
-            <strong className="text-[#e7cba0]">{upgImpSharePct}%</strong> af deckets samlede kortstyrke.
-          </p>
-        </div>
-      </div>
-
-      {/* 2. Deck Composition Pie/Donut */}
-      <div className="flex items-center gap-4 border-t border-[#27221e] pt-4 md:border-t-0 md:border-l md:pt-0 md:pl-4">
-        <div className="relative h-20 w-20 shrink-0">
-          <svg viewBox="0 0 36 36" className="h-20 w-20">
-            {donutSegments.map((seg) => (
+    <div className="space-y-4 rounded-xl border border-[#2c2622] bg-[#1e1a17] p-5">
+      {/* ROW 1: Impact + Pricing, Composition Donut, Before -> After Metrics */}
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+        {/* 1. Upgrade Impact Share Donut + Added Cards Price */}
+        <div className="flex items-center gap-4">
+          <div className="relative h-20 w-20 shrink-0">
+            <svg viewBox="0 0 36 36" className="h-20 w-20">
               <circle
-                key={seg.label}
                 cx="18"
                 cy="18"
                 r="15.9155"
                 fill="none"
-                stroke={seg.color}
+                stroke="#332c26"
                 strokeWidth="3.8"
-                strokeDasharray={`${seg.pct} ${100 - seg.pct}`}
-                strokeDashoffset={seg.offset}
               />
-            ))}
-          </svg>
-          <div className="absolute inset-0 flex items-center justify-center font-mono text-[11px] text-[#d6cec5]">
-            {totalCards}
+              <circle
+                cx="18"
+                cy="18"
+                r="15.9155"
+                fill="none"
+                stroke="#c6a36e"
+                strokeWidth="3.8"
+                strokeDasharray={`${upgImpSharePct} ${100 - upgImpSharePct}`}
+                strokeDashoffset="25"
+                strokeLinecap="round"
+              />
+            </svg>
+            <div className="absolute inset-0 flex flex-col items-center justify-center text-center">
+              <span className="font-mono text-xs font-bold text-[#e7cba0]">
+                {upgImpSharePct}%
+              </span>
+            </div>
+          </div>
+          <div className="text-xs">
+            <div className="font-semibold text-[#f3efe9]">
+              De nye korts Impact & Pris
+            </div>
+            <p className="mt-1 leading-relaxed text-[#9c9186]">
+              Dine <strong>{newCardsCount} nye kort</strong> ({newCardsSharePct}% af decket) leverer{' '}
+              <strong className="text-[#e7cba0]">{upgImpSharePct}%</strong> af deckets samlede kortstyrke.
+            </p>
+            <div className="mt-1.5 flex flex-wrap items-center gap-2 font-mono text-[11px]">
+              <span className="rounded bg-[#161311] px-2 py-0.5 text-[#e7cba0]">
+                Nye kort: ${upgradeUsd.toFixed(2)} (~{Math.round(upgradeUsd * 6.9)} kr.)
+              </span>
+            </div>
           </div>
         </div>
-        <div className="flex-1 space-y-1 text-xs">
-          <div className="font-semibold text-[#f3efe9]">Kortfordeling</div>
-          {typeSlices.map((s) => (
-            <div
-              key={s.label}
-              className="flex items-center justify-between text-[11px] text-[#a89e93]"
-            >
-              <span className="flex items-center gap-1.5">
-                <span
-                  className="h-2 w-2 rounded-full"
-                  style={{ backgroundColor: s.color }}
+
+        {/* 2. Deck Composition Pie/Donut */}
+        <div className="flex items-center gap-4 border-t border-[#27221e] pt-4 md:border-t-0 md:border-l md:pt-0 md:pl-4">
+          <div className="relative h-20 w-20 shrink-0">
+            <svg viewBox="0 0 36 36" className="h-20 w-20">
+              {donutSegments.map((seg) => (
+                <circle
+                  key={seg.label}
+                  cx="18"
+                  cy="18"
+                  r="15.9155"
+                  fill="none"
+                  stroke={seg.color}
+                  strokeWidth="3.8"
+                  strokeDasharray={`${seg.pct} ${100 - seg.pct}`}
+                  strokeDashoffset={seg.offset}
                 />
-                {s.label}
-              </span>
-              <span className="font-mono text-[#e7e2dc]">{s.count}</span>
+              ))}
+            </svg>
+            <div className="absolute inset-0 flex items-center justify-center font-mono text-[11px] text-[#d6cec5]">
+              {totalCards}
             </div>
-          ))}
+          </div>
+          <div className="flex-1 space-y-1 text-xs">
+            <div className="font-semibold text-[#f3efe9]">Kortfordeling</div>
+            {typeSlices.map((s) => (
+              <div
+                key={s.label}
+                className="flex items-center justify-between text-[11px] text-[#a89e93]"
+              >
+                <span className="flex items-center gap-1.5">
+                  <span
+                    className="h-2 w-2 rounded-full"
+                    style={{ backgroundColor: s.color }}
+                  />
+                  {s.label}
+                </span>
+                <span className="font-mono text-[#e7e2dc]">{s.count}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        {/* 3. Before -> After Power Level, Mana Curve & Full Deck Price */}
+        <div className="flex flex-col justify-center space-y-1.5 border-t border-[#27221e] pt-4 text-xs md:border-t-0 md:border-l md:pt-0 md:pl-4">
+          <div className="font-semibold text-[#f3efe9]">
+            Før → Efter Opgradering
+          </div>
+          {beforeAfter ? (
+            <>
+              <div className="flex items-baseline justify-between">
+                <span className="text-[#9c9186]">Power Level:</span>
+                <span className="font-mono">
+                  <span className="text-[#9c9186]">
+                    {beforeAfter.before.powerLevel.toFixed(2)}
+                  </span>{' '}
+                  →{' '}
+                  <strong className="text-[#e7cba0]">
+                    {beforeAfter.after.powerLevel.toFixed(2)}
+                  </strong>{' '}
+                  <span
+                    className={
+                      plDelta >= 0 ? 'text-[#b7cfa3]' : 'text-[#d6a99e]'
+                    }
+                  >
+                    ({plDelta >= 0 ? '+' : ''}
+                    {plDelta.toFixed(2)})
+                  </span>
+                </span>
+              </div>
+              <div className="flex items-baseline justify-between">
+                <span className="text-[#9c9186]">Samlet Deck-Score:</span>
+                <span className="font-mono">
+                  <span className="text-[#9c9186]">
+                    {beforeAfter.before.score.toFixed(0)}
+                  </span>{' '}
+                  →{' '}
+                  <strong className="text-[#f3efe9]">
+                    {beforeAfter.after.score.toFixed(0)}
+                  </strong>{' '}
+                  <span className="text-[#b7cfa3]">
+                    ({scoreDelta >= 0 ? '+' : ''}
+                    {scoreDelta.toFixed(0)})
+                  </span>
+                </span>
+              </div>
+              <div className="flex items-baseline justify-between">
+                <span className="text-[#9c9186]">Gns. Mana / Total MV:</span>
+                <span className="font-mono text-[#d6cec5]">
+                  {beforeAfter.before.avgCmc.toFixed(2)} →{' '}
+                  <strong>{beforeAfter.after.avgCmc.toFixed(2)}</strong>
+                  <span className="ml-1.5 text-[11px] text-[#8c8278]">
+                    (MV {beforeAfter.after.totalManaValue})
+                  </span>
+                </span>
+              </div>
+              <div className="flex items-baseline justify-between">
+                <span className="text-[#9c9186]">Samlet Deck-Pris:</span>
+                <span className="font-mono text-[#d6cec5]">
+                  <span className="text-[#9c9186]">
+                    ${beforeAfter.beforeUsd.toFixed(0)}
+                  </span>{' '}
+                  →{' '}
+                  <strong className="text-[#e7cba0]">
+                    ${beforeAfter.afterUsd.toFixed(2)}
+                  </strong>{' '}
+                  <span className="text-[11px] text-[#8c8278]">
+                    (~{Math.round(beforeAfter.afterUsd * 6.9)} kr.
+                    {usdDelta !== 0
+                      ? `, ${usdDelta >= 0 ? '+' : ''}$${usdDelta.toFixed(1)}`
+                      : ''}
+                    )
+                  </span>
+                </span>
+              </div>
+            </>
+          ) : (
+            <>
+              {totalUsd > 0 && (
+                <div className="flex items-baseline justify-between">
+                  <span className="text-[#9c9186]">Samlet Deck-Pris:</span>
+                  <span className="font-mono text-[#e7cba0]">
+                    ${totalUsd.toFixed(2)} (~{Math.round(totalUsd * 6.9)} kr.)
+                  </span>
+                </div>
+              )}
+              <p className="text-[11px] text-[#8c8278]">
+                Henter preconens kortdata for at beregne Før → Efter grafer...
+              </p>
+            </>
+          )}
         </div>
       </div>
 
-      {/* 3. Before -> After Power Level & Mana Curve Impact */}
-      <div className="flex flex-col justify-center space-y-2 border-t border-[#27221e] pt-4 text-xs md:border-t-0 md:border-l md:pt-0 md:pl-4">
-        <div className="font-semibold text-[#f3efe9]">
-          Før → Efter Opgradering
+      {/* ROW 2: 3 EDHPOWERLEVEL-INSPIRED CHARTS (MANA CURVE, COLOR BALANCE, FLOW PROFILE) */}
+      <div className="grid grid-cols-1 gap-4 border-t border-[#27221e] pt-4 md:grid-cols-3">
+        {/* CHART 1: MANA CURVE + TIPPING POINT */}
+        <div className="flex flex-col justify-between rounded-lg border border-[#28221e] bg-[#181513] p-3.5 text-xs">
+          <div className="flex items-center justify-between gap-2">
+            <span className="font-semibold text-[#f3efe9]">
+              Mana-Kurve & Tipping Point
+            </span>
+            {tippingBucket >= 0 && (
+              <span
+                className="rounded bg-[#26201a] px-1.5 py-0.5 font-mono text-[10px] text-[#e7cba0]"
+                title="Det mana-trin hvor 65% af deckets samlede kortstyrke er online (edhpowerlevel.com)"
+              >
+                65% ved {tippingBucket >= 6 ? '6+' : tippingBucket} mana
+              </span>
+            )}
+          </div>
+
+          <div className="mt-3 flex h-28 items-end justify-between gap-2 px-1">
+            {curveLabels.map((lbl, idx) => {
+              const baseCnt = curveBase[idx];
+              const newCnt = curveNew[idx];
+              const sum = baseCnt + newCnt;
+              const basePct = (baseCnt / maxCurveBar) * 100;
+              const newPct = (newCnt / maxCurveBar) * 100;
+              const isTipping = idx === tippingBucket;
+
+              return (
+                <div
+                  key={lbl}
+                  className="flex h-full flex-1 flex-col items-center justify-end"
+                >
+                  <span className="mb-1 font-mono text-[10px] text-[#9c9186]">
+                    {sum > 0 ? sum : ''}
+                  </span>
+                  <div className="flex h-20 w-full max-w-[24px] flex-col justify-end overflow-hidden rounded-t bg-[#221d19]">
+                    {newCnt > 0 && (
+                      <div
+                        style={{ height: `${newPct}%` }}
+                        className="w-full bg-[#c6a36e] transition-all"
+                        title={`${newCnt} nye kort ved ${lbl} mana`}
+                      />
+                    )}
+                    {baseCnt > 0 && (
+                      <div
+                        style={{ height: `${basePct}%` }}
+                        className={`w-full transition-all ${
+                          isTipping ? 'bg-[#7d6954]' : 'bg-[#594e45]'
+                        }`}
+                        title={`${baseCnt} precon-kort ved ${lbl} mana`}
+                      />
+                    )}
+                  </div>
+                  <span
+                    className={`mt-1 font-mono text-[10px] ${
+                      isTipping
+                        ? 'font-bold text-[#e7cba0]'
+                        : 'text-[#8c8278]'
+                    }`}
+                  >
+                    {lbl}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+
+          <div className="mt-2 flex items-center justify-between text-[10px] text-[#8c8278]">
+            <span className="flex items-center gap-1.5">
+              <span className="inline-block h-2 w-2 rounded-xs bg-[#594e45]" />
+              Precon
+              <span className="ml-1.5 inline-block h-2 w-2 rounded-xs bg-[#c6a36e]" />
+              Nye kort
+            </span>
+            <span>Uden lands</span>
+          </div>
         </div>
-        {beforeAfter ? (
-          <>
-            <div className="flex items-baseline justify-between">
-              <span className="text-[#9c9186]">Power Level:</span>
-              <span className="font-mono">
-                <span className="text-[#9c9186]">
-                  {beforeAfter.before.powerLevel.toFixed(2)}
-                </span>{' '}
-                →{' '}
-                <strong className="text-[#e7cba0]">
-                  {beforeAfter.after.powerLevel.toFixed(2)}
-                </strong>{' '}
-                <span
-                  className={
-                    plDelta >= 0 ? 'text-[#b7cfa3]' : 'text-[#d6a99e]'
-                  }
-                >
-                  ({plDelta >= 0 ? '+' : ''}
-                  {plDelta.toFixed(2)})
-                </span>
-              </span>
+
+        {/* CHART 2: COLOR BALANCE (DEMAND VS PRODUCTION) */}
+        <div className="flex flex-col justify-between rounded-lg border border-[#28221e] bg-[#181513] p-3.5 text-xs">
+          <div className="flex items-center justify-between">
+            <span className="font-semibold text-[#f3efe9]">
+              Farvebalance (Behov vs. Kilder)
+            </span>
+          </div>
+
+          {activeColors.length === 0 ? (
+            <div className="py-8 text-center text-[11px] text-[#786e65]">
+              Farveløst deck (eller indlæser symboler...)
             </div>
-            <div className="flex items-baseline justify-between">
-              <span className="text-[#9c9186]">Samlet Deck-Score:</span>
-              <span className="font-mono">
-                <span className="text-[#9c9186]">
-                  {beforeAfter.before.score.toFixed(0)}
-                </span>{' '}
-                →{' '}
-                <strong className="text-[#f3efe9]">
-                  {beforeAfter.after.score.toFixed(0)}
-                </strong>{' '}
-                <span className="text-[#b7cfa3]">
-                  ({scoreDelta >= 0 ? '+' : ''}
-                  {scoreDelta.toFixed(0)})
-                </span>
-              </span>
+          ) : (
+            <div className="my-2 space-y-2.5">
+              {activeColors.map((col) => {
+                const demPct =
+                  totalPipSum > 0
+                    ? Math.round((pipDemand[col.code] / totalPipSum) * 100)
+                    : 0;
+                const prodPct =
+                  totalProdSum > 0
+                    ? Math.round((manaProd[col.code] / totalProdSum) * 100)
+                    : 0;
+                const diff = prodPct - demPct;
+
+                return (
+                  <div key={col.code} className="space-y-1">
+                    <div className="flex items-center justify-between text-[11px]">
+                      <span className="flex items-center gap-1.5 font-medium text-[#d6cec5]">
+                        <span
+                          className="h-2 w-2 rounded-full"
+                          style={{ backgroundColor: col.barColor }}
+                        />
+                        {col.name}
+                      </span>
+                      <span className="font-mono text-[10px] text-[#9c9186]">
+                        Behov {demPct}% · Kilder {prodPct}%
+                        {Math.abs(diff) >= 12 && (
+                          <span
+                            className={`ml-1 ${
+                              diff < 0 ? 'text-[#e09f7d]' : 'text-[#b7cfa3]'
+                            }`}
+                          >
+                            ({diff > 0 ? `+${diff}%` : `${diff}%`})
+                          </span>
+                        )}
+                      </span>
+                    </div>
+                    <div className="space-y-0.5">
+                      <div
+                        className="h-1.5 w-full overflow-hidden rounded-full bg-[#241f1b]"
+                        title={`Mana-symboler på kort: ${demPct}%`}
+                      >
+                        <div
+                          className="h-full rounded-full opacity-90"
+                          style={{
+                            width: `${demPct}%`,
+                            backgroundColor: col.barColor,
+                          }}
+                        />
+                      </div>
+                      <div
+                        className="h-1 w-full overflow-hidden rounded-full bg-[#241f1b]"
+                        title={`Mana-kilder (lands & rocks): ${prodPct}%`}
+                      >
+                        <div
+                          className="h-full rounded-full opacity-50"
+                          style={{
+                            width: `${prodPct}%`,
+                            backgroundColor: col.barColor,
+                          }}
+                        />
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
             </div>
-            <div className="flex items-baseline justify-between">
-              <span className="text-[#9c9186]">Gns. Mana (CMC):</span>
-              <span className="font-mono text-[#d6cec5]">
-                {beforeAfter.before.avgCmc.toFixed(2)} →{' '}
-                <strong>{beforeAfter.after.avgCmc.toFixed(2)}</strong>
-              </span>
-            </div>
-            <div className="flex items-baseline justify-between">
-              <span className="text-[#9c9186]">Total Mana Value:</span>
-              <span className="font-mono text-[#d6cec5]">
-                {beforeAfter.before.totalManaValue} →{' '}
-                <strong>{beforeAfter.after.totalManaValue}</strong>{' '}
-                <span
-                  className={
-                    beforeAfter.after.totalManaValue <=
-                    beforeAfter.before.totalManaValue
-                      ? 'text-[#b7cfa3]'
-                      : 'text-[#d6a99e]'
-                  }
-                >
-                  (
-                  {beforeAfter.after.totalManaValue -
-                    beforeAfter.before.totalManaValue >=
-                  0
-                    ? '+'
-                    : ''}
-                  {beforeAfter.after.totalManaValue -
-                    beforeAfter.before.totalManaValue}
-                  )
-                </span>
-              </span>
-            </div>
-          </>
-        ) : (
-          <p className="text-[11px] text-[#8c8278]">
-            Henter preconens kortdata for at beregne Før → Efter Power Level...
-          </p>
-        )}
+          )}
+
+          <div className="text-[10px] text-[#8c8278]">
+            Øverste streg = kortenes symboler · Nederste = lands/rocks
+          </div>
+        </div>
+
+        {/* CHART 3: STRENGTH & FLOW PROFILE (BEFORE -> AFTER BARS) */}
+        <div className="flex flex-col justify-between rounded-lg border border-[#28221e] bg-[#181513] p-3.5 text-xs">
+          <div className="font-semibold text-[#f3efe9]">
+            Styrke- & Flow-Profil (Før → Nu)
+          </div>
+
+          <div className="my-2 space-y-2.5">
+            {profileRows.map((row) => {
+              const beforePct =
+                row.beforeVal !== null
+                  ? Math.min(100, Math.round((row.beforeVal / row.maxVal) * 100))
+                  : 0;
+              const afterPct = Math.min(
+                100,
+                Math.round((row.afterVal / row.maxVal) * 100)
+              );
+
+              return (
+                <div key={row.label} className="space-y-1">
+                  <div className="flex items-center justify-between text-[11px]">
+                    <span className="text-[#d6cec5]">{row.label}</span>
+                    <span className="font-mono text-[11px]">
+                      {row.beforeVal !== null && row.beforeVal !== row.afterVal ? (
+                        <>
+                          <span className="text-[#8c8278]">
+                            {row.beforeVal}
+                            {row.suffix}
+                          </span>{' '}
+                          →{' '}
+                          <strong className="text-[#e7cba0]">
+                            {row.afterVal}
+                            {row.suffix}
+                          </strong>
+                        </>
+                      ) : (
+                        <strong className="text-[#e7e2dc]">
+                          {row.afterVal}
+                          {row.suffix}
+                        </strong>
+                      )}
+                    </span>
+                  </div>
+                  <div className="relative h-2 w-full overflow-hidden rounded-full bg-[#241f1b]">
+                    {row.beforeVal !== null && (
+                      <div
+                        className="absolute inset-y-0 left-0 rounded-full bg-[#594e45]"
+                        style={{ width: `${beforePct}%` }}
+                      />
+                    )}
+                    <div
+                      className="relative h-full rounded-full bg-[#c6a36e]/85 transition-all"
+                      style={{ width: `${afterPct}%` }}
+                    />
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          <div className="text-[10px] text-[#8c8278]">
+            Sammenligner dit nuværende deck med original-preconen
+          </div>
+        </div>
       </div>
     </div>
   );
